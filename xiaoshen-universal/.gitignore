@@ -1,0 +1,9 @@
+# 运行时生成，不入库
+.xs_local/
+.xs_session
+node_modules/
+*.log
+# 用户本机凭证永不入库
+*.key
+client_id
+api_key

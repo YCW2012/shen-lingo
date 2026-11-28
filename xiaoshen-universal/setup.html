@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小深 · 设置</title>
+<!--
+  ============================================================
+  [给 AI 的说明]
+
+  这一页有两种模式，靠「能不能读到本地服务」自动切换：
+    · 在线：由 scripts/settings_server.cjs 托管（http://127.0.0.1:8765/），
+            点选直接写 scripts/xs.config.json，显示的是真实值。
+    · 离线：file:// 打开或在预览卡里（连不到服务）时，点选只生成一段编码，
+            需要用户把编码交给你执行。
+
+  收到用户发来的编码时，不要自己改 JSON，直接把它交给脚本执行：
+      node <SKILL_DIR>/scripts/xs.cjs apply-settings "<编码>"
+  脚本会校验并原子写配置，并同步更新本文件里的 LAST_SYNC 基线。
+  执行后把返回的 config 念给用户确认即可，不要手改本文件任何内容。
+
+  编码格式（三种都接受，页面默认生成最短的 X3）：
+    X3|0000      最短。每一位是 scripts/settings-schema.cjs 里 ORDER 顺序对应的取值下标。
+                 可写键每个占 1 位，7 字符 = X3| + 键数（当前 4 个键）。例：X3|0020 → 第0键取第0项…
+    XS2|k=v;k=v  可扩展，可只给要改的键。例：XS2|vision=off
+    XS1|a|b|c|d  旧定长格式，仍兼容，不推荐
+
+  各键取值顺序见 scripts/settings-schema.cjs 的 values 数组，别凭记忆猜。
+  ============================================================
+-->
+<style>
+  :root{--bg:#1b1b1d;--card:#252527;--line:#3a3a3d;--fg:#e9e9ea;--sub:#a0a0a5;--acc:#4a9eff;--ok:#5ec26a;--warn:#e0a840;--err:#e06c6c}
+  *{box-sizing:border-box}
+  [hidden]{display:none!important}
+  body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;padding:24px 14px 56px}
+  .wrap{max-width:640px;margin:0 auto}
+  .top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:6px}
+  .top-right{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+  button.mini{flex:0 0 auto;padding:6px 13px;font-size:12px;border-radius:20px;background:#2f4a68;border:1px solid #3f6a96;color:#dceaff}
+  button.mini.ok{background:#2c5c34;border-color:#3c7a46;color:#cdf0d2}
+  h1{font-size:19px;margin:0}
+  .badge{font-size:11px;padding:4px 10px;border-radius:20px;border:1px solid var(--line);color:var(--sub);white-space:nowrap}
+  .badge.on{color:var(--ok);border-color:#3c6b42}
+  .badge.off{color:var(--warn);border-color:#7a6230}
+  .badge.err{color:var(--err);border-color:#7a3c3c}
+  .lead{color:var(--sub);font-size:13px;margin:0 0 14px}
+  .lead code{background:#141416;border:1px solid var(--line);border-radius:4px;padding:1px 5px;font-size:11.5px}
+
+  .banner{border-radius:10px;padding:11px 14px;font-size:12.5px;line-height:1.7;margin-bottom:14px;border:1px solid}
+  .banner.warn{background:#3a2a1a;border-color:#7a6230;color:#ffd9a0}
+  .banner.err{background:#3a1e1e;border-color:#7a3c3c;color:#ffb4b4}
+  .banner.ok{background:#1f2a1f;border-color:#3c6b42;color:#b6e6bb}
+  .banner code{background:rgba(0,0,0,.3);border-radius:4px;padding:1px 5px}
+
+  .now{background:#202022;border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:16px;font-size:13px;line-height:1.85}
+  .now:empty{display:none}
+  .now .hd{color:var(--sub);font-size:11.5px;margin-bottom:8px}
+  .now .line{display:flex;gap:8px}
+  .now .k{color:var(--sub);min-width:88px;flex:0 0 auto}
+  .now .v{color:var(--fg)}
+  .now .v.warnv{color:var(--warn)}
+  /* 当前值用色块 chip 展示，比纯文字行好扫 */
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:2px}
+  .chip{background:#2c2c2f;border:1px solid var(--line);border-radius:9px;padding:7px 11px;display:flex;flex-direction:column;gap:1px;min-width:98px}
+  .chip b{font-weight:500;font-size:11px;color:var(--sub)}
+  .chip span{font-size:13px;color:var(--fg)}
+  .chip.warn{background:#3a2a1a;border-color:#7a6230}
+  .chip.warn span{color:#ffd9a0}
+
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin-bottom:12px}
+  .card h2{font-size:14px;margin:0 0 12px;font-weight:600}
+  .card h2 small{color:var(--sub);font-weight:400;font-size:12px;margin-left:6px}
+  .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:9px}
+  .opt{min-width:0;border:1px solid var(--line);border-radius:9px;padding:10px 12px;cursor:pointer;transition:.15s;background:#2c2c2f;user-select:none;-webkit-tap-highlight-color:transparent}
+  .opt:hover{border-color:#555}
+  .opt:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+  .opt.on{border-color:var(--acc);background:#203044;box-shadow:0 0 0 1px var(--acc) inset}
+  .opt b{display:block;font-size:13.5px;margin-bottom:2px}
+  /* 选中指示圆点：不靠颜色也能看出哪个被选 */
+  .opt b::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#4a4a4f;margin-right:7px;vertical-align:1px;transition:.15s}
+  .opt.on b::before{background:var(--ok);box-shadow:0 0 0 3px rgba(94,194,106,.18)}
+  /* 卡片分组色标：storage 蓝 / behavior 绿 */
+  .card h2 i{display:inline-block;width:3px;height:13px;border-radius:2px;margin-right:8px;vertical-align:-2px}
+  .opt span{color:var(--sub);font-size:11.5px;line-height:1.5}
+  .note{font-size:11.5px;color:var(--sub);margin:10px 0 0}
+  .roitem{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;padding:9px 0;border-top:1px solid var(--line)}
+  .roitem:first-of-type{border-top:0;padding-top:0}
+  .roitem b{font-size:12.5px;color:var(--sub);font-weight:500;min-width:104px;flex:0 0 auto}
+  .roitem span{font-size:13px;color:var(--fg)}
+  .roitem em{flex-basis:100%;font-size:11.5px;color:var(--sub);font-style:normal;margin-left:110px;line-height:1.5}
+
+  .out{margin-top:18px;border-radius:12px;padding:15px 17px;border:1px solid var(--line);background:#202022}
+  .out.dirty{background:#1f2a1f;border-color:#3c6b42}
+  .out-head{font-size:12.5px;color:var(--sub)}
+  .out.dirty .out-head{color:var(--ok);font-weight:600}
+  .diff{margin-top:9px;font-size:12.5px;line-height:1.9;color:var(--fg)}
+  .diff .from{color:var(--sub)} .diff .to{color:var(--ok)}
+  .code{margin-top:9px;font-family:ui-monospace,Consolas,monospace;font-size:14px;background:#141416;border:1px solid var(--line);border-radius:8px;padding:11px;overflow-wrap:anywhere;color:#8fd18f;letter-spacing:.3px}
+  .cmd{margin-top:9px;font-size:12px;color:var(--sub);background:#141416;border:1px solid var(--line);border-radius:8px;padding:10px;line-height:1.7;overflow-wrap:anywhere;white-space:pre-wrap}
+  .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  button{flex:1 1 120px;background:#2f4a68;color:#dceaff;border:1px solid #3f6a96;border-radius:8px;padding:10px 14px;font-size:13px;cursor:pointer;font-family:inherit;transition:.15s}
+  button:hover{background:#36567a}
+  button.ok{background:#2c5c34;border-color:#3c7a46;color:#cdf0d2}
+  .foot{font-size:11.5px;color:var(--sub);margin-top:20px;line-height:1.85}
+  .foot code{background:#141416;border:1px solid var(--line);border-radius:4px;padding:1px 5px;font-size:11px}
+  /* 三项的行在够宽时等分成三列，免得第三项孤零零占半行 */
+  @media (min-width:480px){.row[data-n="3"]{grid-template-columns:repeat(3,1fr)}}
+  @media (max-width:479px){.row[data-n="3"]{grid-template-columns:repeat(2,1fr)}}
+  @media (max-width:360px){.row{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <h1>小深 · 设置</h1>
+    <div class="top-right">
+      <span class="badge" id="mode">检测中…</span>
+      <button class="mini" id="copyTop" hidden>复制编码</button>
+    </div>
+  </div>
+  <p class="lead" id="lead">正在检测运行模式…</p>
+
+  <div class="banner" id="banner" hidden></div>
+
+  <div class="now" id="now"></div>
+
+  <!-- 卡片由 JS 按 scripts/settings-schema.cjs 生成，加键不用改这里 -->
+  <noscript><div class="banner err">这一页需要 JavaScript 才能渲染设置项。请用浏览器打开，或运行 <code>node scripts/settings_server.cjs --port 8765</code> 后访问 <code>http://127.0.0.1:8765/</code>。</div></noscript>
+  <div id="cards"></div>
+
+  <div class="out" id="out">
+    <div class="out-head" id="outHead">正在检测运行模式…</div>
+    <div class="diff" id="diff" hidden></div>
+    <div class="code" id="code" hidden></div>
+    <div class="btns" id="codeBtns" hidden>
+      <button id="copyCode" data-label="复制编码">复制编码</button>
+      <button id="copyCmd" data-label="复制整句">复制整句</button>
+    </div>
+    <div class="cmd" id="cmd" hidden></div>
+  </div>
+
+  <p class="foot">
+    在线模式由 <code>scripts/settings_server.cjs</code> 提供，只监听 127.0.0.1，只读写这一个 JSON。<br>
+    IMA 凭证不放这里：<code>~/.config/ima/client_id</code> 与 <code>api_key</code>，或用环境变量。<br>
+    产物名固定 <code>微信.html</code>、深色皮肤、无顶栏底栏——这几项是红线，不做开关。
+  </p>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ===== 离线基线：由 scripts/xs.cjs apply-settings 写入，格式固定单行，勿手改 ===== */
+  var LAST_SYNC = {"backend":"ima","scope":"session","vision":"auto","log_granularity":"month"};
+  /* 出厂为空：没跑过 apply-settings 就不该显示任何「最后同步」时间 */
+  var LAST_SYNC_AT = "";
+
+  /* 单一数据源：scripts/settings-schema.cjs。本块由 `node scripts/xs.cjs sync-schema` 烘焙，勿手改。
+     加一个新开关只需改 schema 再跑那条命令，这里的 ORDER/LABEL/TEXT 会自动跟着变。 */
+  var SCHEMA = [{"k":"backend","ty":"select","v":["ima","local"],"d":"ima","l":"存储后端","sub":"","t":{"ima":"IMA 云端","local":"本地离线"},"h":"记忆存哪里。没有凭证时 ima 会自动降级 local。","g":"storage","ds":{"ima":"需要 IMA 凭证","local":"存 .xs_local/，免账号"}},{"k":"scope","ty":"select","v":["session","shared"],"d":"session","l":"对话作用域","sub":"","t":{"session":"单对话","shared":"多对话"},"h":"多对话＝不同会话共用同一份记忆。","g":"storage","ds":{"session":"每会话各一卷","shared":"共用一卷，换端续聊"}},{"k":"vision","ty":"select","v":["auto","on","off"],"d":"auto","l":"视觉核对","sub":"","t":{"auto":"自动","on":"开启","off":"关闭"},"h":"关掉后只读文字，不再看截图。","g":"behavior","ds":{"auto":"能截图就核对，否则算数值","on":"总是截图核对","off":"只看数值，不截图"}},{"k":"log_granularity","ty":"select","v":["month","week","day"],"d":"month","l":"聊天笔记分卷","sub":"多久存一篇","t":{"month":"一个月一篇","week":"一周一篇","day":"一天一篇"},"h":"分得越细笔记越多，IMA 删不干净，建议 month。","g":"behavior","ds":{"month":"篇数少，好维护","week":"折中","day":"篇数多，难清理"}},{"k":"artifact","ty":"readonly","v":[],"l":"产物文件名","sub":"","t":"微信.html","h":"红线固定：平台预览卡按这个名字识别，不能改。","g":"info","ds":{}},{"k":"kb_folder","ty":"readonly","v":[],"l":"IMA 知识库目录","sub":"","t":{},"h":"只有 backend=ima 时生效；填了才写进这个目录。","g":"info","ds":{}}];
+  /* 可写项才进 ORDER（决定 X3 位序、能不能点、能不能写配置）；
+     只读项单独一张卡，永不参与编码与写入。 */
+  var WRITABLE = SCHEMA.filter(function (s) { return s.ty !== "readonly"; });
+  var ROLIST = SCHEMA.filter(function (s) { return s.ty === "readonly"; });
+  var ORDER = WRITABLE.map(function (s) { return s.k; });
+  var LABEL = {}, TEXT = {}, HINT = {}, VALUES = {};
+  SCHEMA.forEach(function (s) { LABEL[s.k] = s.l; TEXT[s.k] = s.t || {}; HINT[s.k] = s.h; VALUES[s.k] = s.v || []; });
+
+  var modeEl = document.getElementById("mode");
+  var leadEl = document.getElementById("lead");
+  var bannerEl = document.getElementById("banner");
+  var nowEl = document.getElementById("now");
+  var outEl = document.getElementById("out");
+  var outHead = document.getElementById("outHead");
+  var diffEl = document.getElementById("diff");
+  var codeEl = document.getElementById("code");
+  var codeBtns = document.getElementById("codeBtns");
+  var cmdEl = document.getElementById("cmd");
+  var cardsEl = document.getElementById("cards");
+  var groups = [];
+
+  var state = { mode: "detecting", base: {}, cur: {}, version: "", plan: null, syncedAt: LAST_SYNC_AT };
+  var saving = false;
+
+  buildCards();
+
+  /* 缺键用 schema 默认值兜底：加了新键、老基线里没有它时，不能渲染成 undefined */
+  function clone(o) {
+    var out = {};
+    SCHEMA.forEach(function (s) {
+      var v = o ? o[s.k] : undefined;
+      /* 缺键、null、或者基线里存着 schema 不认的值（比如加键前的旧值），一律回退默认 */
+      if (v === undefined || v === null || s.v.indexOf(v) === -1) v = s.d;
+      out[s.k] = v;
+    });
+    return out;
+  }
+  function same() { return ORDER.every(function (k) { return state.cur[k] === state.base[k]; }); }
+  /* 短码 X3|0000：每位是 ORDER 顺序里对应键的取值下标。长度 = 3 + 可写键数（当前 4 键 → 7 字符）。
+     加键后位数自动跟着 ORDER 变长，解析端按 ORDER.length 校验。
+     长的 XS2|k=v;k=v 仍被 apply-settings 接受，只是页面不再生成。 */
+  function encode() {
+    return "X3|" + ORDER.map(function (k) {
+      var arr = VALUES[k] || [];
+      var i = arr.indexOf(state.cur[k]);
+      return String(i < 0 ? 0 : i);
+    }).join("");
+  }
+  function cmdText() {
+    return '设置更新：' + encode() + '\n请执行：node <SKILL_DIR>/scripts/xs.cjs apply-settings "' + encode() + '"';
+  }
+  /* 复制用：短码 + 一行命令，粘给 AI 就能直接跑 */
+  function copyTextForCode() {
+    return encode() + '  →  node scripts/xs.cjs apply-settings "' + encode() + '"';
+  }
+
+  function badge(text, cls) { modeEl.textContent = text; modeEl.className = "badge" + (cls ? " " + cls : ""); }
+  function banner(text, cls) {
+    if (!text) { bannerEl.hidden = true; return; }
+    bannerEl.hidden = false;
+    bannerEl.className = "banner " + cls;
+    bannerEl.textContent = text;
+  }
+
+  function paintOpts() {
+    Array.prototype.forEach.call(groups, function (row) {
+      var k = row.getAttribute("data-key");
+      Array.prototype.forEach.call(row.querySelectorAll(".opt"), function (el) {
+        var on = el.getAttribute("data-v") === state.cur[k];
+        el.classList.toggle("on", on);
+        el.setAttribute("aria-checked", on ? "true" : "false");
+      });
+    });
+  }
+
+  function paintNow() {
+    var html = '<div class="hd">' + (state.mode === "online"
+      ? "当前生效（读自 xs.config.json）" + (state.version ? " · " + state.version : "")
+      : "上次同步值（离线，读不到真实配置）" + (state.syncedAt ? " · 最后同步 " + state.syncedAt : "")) + "</div>";
+    html += '<div class="chips">';
+    ORDER.forEach(function (k) {
+      html += '<div class="chip"><b>' + LABEL[k] + '</b><span>' +
+        (TEXT[k][state.base[k]] || state.base[k]) + "</span></div>";
+    });
+    /* 配置值 ≠ 实际运行值时补一个橙色 chip。判定按 schema 逐键比，
+       不再只认 backend——将来哪个键被运行时改写，这里自动跟上。 */
+    if (state.mode === "online" && state.plan && state.plan.settings) {
+      ORDER.forEach(function (k) {
+        var eff = state.plan.settings[k];
+        if (eff === undefined || eff === state.base[k]) return;
+        html += '<div class="chip warn"><b>' + LABEL[k] + ' · 实际</b><span>' +
+          (TEXT[k][eff] || eff) + "</span></div>";
+      });
+    }
+    html += "</div>";
+    /* 降级原因说清楚，别只给一个「已降级」 */
+    if (state.mode === "online" && state.plan && state.plan.backend_fallback) {
+      html += '<div class="line" style="margin-top:8px"><span class="v warnv">' +
+        (state.plan.credentials && state.plan.credentials.client_id ? "IMA 凭证不完整" : "未配置 IMA 凭证") +
+        "，已自动改用本地存储</span></div>";
+    }
+    nowEl.innerHTML = html;
+  }
+
+  function paintOut() {
+    var isSame = same();
+    outEl.className = "out" + (isSame ? "" : " dirty");
+
+    /* 右上角复制按钮：只有离线态且有改动时才有意义（在线是点选即存） */
+    var cp = document.getElementById("copyTop");
+    if (cp) cp.hidden = !(state.mode === "offline" && !isSame);
+
+    if (state.mode === "online") {
+      outHead.textContent = saving ? "保存中…" : (isSame ? "与配置文件一致。" : "有改动，点一下即写入。");
+      diffEl.hidden = true; codeEl.hidden = true; codeBtns.hidden = true; cmdEl.hidden = true;
+      return;
+    }
+
+    if (isSame) {
+      outHead.textContent = "离线模式：与上次同步值一致，没有待发送的改动。";
+      diffEl.hidden = true; codeEl.hidden = true; codeBtns.hidden = true; cmdEl.hidden = true;
+      return;
+    }
+
+    outHead.textContent = "离线模式：把这串发给 AI，由它执行";
+    var d = "";
+    ORDER.forEach(function (k) {
+      if (state.cur[k] === state.base[k]) return;
+      d += '<div><span class="from">' + LABEL[k] + "：" + (TEXT[k][state.base[k]] || state.base[k]) +
+        '</span> → <span class="to">' + (TEXT[k][state.cur[k]] || state.cur[k]) + "</span></div>";
+    });
+    diffEl.innerHTML = d; diffEl.hidden = false;
+    codeEl.textContent = encode(); codeEl.hidden = false;
+    codeBtns.hidden = false;
+    cmdEl.textContent = cmdText(); cmdEl.hidden = false;
+  }
+
+  /* 只读项的值：在线态取 plan.readonly（真实生效值），离线态退回 schema 里的固定文案 */
+  function paintReadonly() {
+    ROLIST.forEach(function (s) {
+      var el = cardsEl.querySelector('[data-ro="' + s.k + '"]');
+      if (!el) return;
+      var v;
+      if (state.mode === "online" && state.plan && state.plan.readonly &&
+          state.plan.readonly[s.k] !== undefined) {
+        v = state.plan.readonly[s.k];
+      } else if (typeof s.t === "string" && s.t) {
+        v = s.t;
+      }
+      if (v === null || v === undefined || v === "") v = "—";
+      el.textContent = v;
+    });
+  }
+
+  function refresh() { paintOpts(); paintNow(); paintReadonly(); paintOut(); }
+
+  /* 复制：失败时把文本框留在页面上，用户能手动选中，而不是提示完就没了 */
+  function copyText(text, btn) {
+    var label = btn.getAttribute("data-label") || btn.textContent;
+    var flash = function (ok) {
+      btn.textContent = ok ? "已复制" : "已选中，按 Ctrl+C";
+      btn.classList.add("ok");
+      setTimeout(function () { btn.textContent = label; btn.classList.remove("ok"); }, 1600);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { flash(true); }, function () { manual(text, flash); });
+    } else {
+      manual(text, flash);
+    }
+  }
+  function manual(text, flash) {
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:82%;max-width:460px;height:110px;z-index:9999;font-size:13px;padding:10px;border-radius:8px;border:1px solid #4a9eff;background:#141416;color:#e9e9ea";
+    document.body.appendChild(ta);
+    ta.focus(); ta.select(); ta.setSelectionRange(0, text.length);
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    if (ok) { if (ta.parentNode) document.body.removeChild(ta); flash(true); return; }
+    /* 失败：保留文本框让用户手动复制，失焦后再移除 */
+    ta.addEventListener("blur", function () { if (ta.parentNode) document.body.removeChild(ta); });
+    flash(false);
+  }
+
+  function pick(k, v) {
+    if (state.mode !== "online") {
+      state.cur[k] = v;
+      refresh();
+      return;
+    }
+    if (state.cur[k] === v || saving) return;
+    saving = true;
+    paintOut();
+    badge("保存中…", "");
+    var payload = {}; payload[k] = v;
+    fetch("/api/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    }).then(function (r) {
+      return r.json().then(function (j) { return { status: r.status, body: j }; });
+    }).then(function (res) {
+      if (!res.body || !res.body.ok || res.status !== 200) throw new Error((res.body && res.body.error) || ("HTTP " + res.status));
+      state.base = clone(res.body.config);
+      state.cur = clone(res.body.config);
+      /* 保存后 plan 可能变（backend 一改，无凭证就从 ima 降级 local）。
+         服务端已经把新 plan 一起回了，这里要跟着换，否则「实际运行」停在旧值。 */
+      if (res.body.plan) state.plan = res.body.plan;
+      if (res.body.version) state.version = res.body.version;
+      saving = false;
+      badge("已保存", "on");
+      banner("");
+      refresh();
+    }).catch(function (e) {
+      saving = false;
+      badge("保存失败", "err");
+      banner("保存失败：" + e.message + "。这次改动没有写进配置文件，请重试。", "err");
+      paintOut();
+    });
+  }
+
+  /* 卡片全部按 SCHEMA 生成：加一个键只改 scripts/settings-schema.cjs 再跑 sync-schema，
+     这里不用动。选项说明来自 schema 的 desc，卡片底部一句话来自 hint。 */
+  function buildCards() {
+    var html = "";
+    WRITABLE.forEach(function (s, i) {
+      var opts = s.v.map(function (v) {
+        return '<div class="opt" role="radio" aria-checked="false" tabindex="0" data-v="' + v + '">' +
+          "<b>" + (s.t[v] || v) + "</b><span>" + ((s.ds && s.ds[v]) || "") + "</span></div>";
+      }).join("");
+      var tone = s.g === "storage" ? "#4a9eff" : "#5ec26a";
+      html += '<div class="card"><h2><i style="background:' + tone + '"></i>' + (i + 1) + " · " + s.l + (s.sub ? "<small>" + s.sub + "</small>" : "") + "</h2>" +
+        '<div class="row" data-key="' + s.k + '" data-n="' + s.v.length + '" role="radiogroup" aria-label="' + s.l + '">' + opts + "</div>" +
+        (s.h ? '<p class="note">' + s.h + "</p>" : "") + "</div>";
+    });
+    /* 只读项单独一张卡：看得见、点不动、不进 X3 */
+    if (ROLIST.length) {
+      html += '<div class="card"><h2><i style="background:#8a8a90"></i>' + (WRITABLE.length + 1) + " · 只读信息</h2>";
+      ROLIST.forEach(function (s) {
+        html += '<div class="roitem"><b>' + s.l + '</b><span data-ro="' + s.k + '">—</span>' +
+          (s.h ? '<em>' + s.h + '</em>' : "") + "</div>";
+      });
+      html += "</div>";
+    }
+    cardsEl.innerHTML = html;
+    groups = cardsEl.querySelectorAll(".row[data-key]");
+    Array.prototype.forEach.call(groups, function (row) {
+      var k = row.getAttribute("data-key");
+      Array.prototype.forEach.call(row.querySelectorAll(".opt"), function (el) {
+        el.addEventListener("click", function () { pick(k, el.getAttribute("data-v")); });
+        el.addEventListener("keydown", function (e) {
+          if (e.key === "Enter" || e.key === " " || e.key === "Spacebar") {
+            e.preventDefault();
+            pick(k, el.getAttribute("data-v"));
+          }
+        });
+      });
+    });
+  }
+
+  document.getElementById("copyCode").addEventListener("click", function () { copyText(copyTextForCode(), this); });
+  document.getElementById("copyTop").addEventListener("click", function () { copyText(copyTextForCode(), this); });
+  document.getElementById("copyCmd").addEventListener("click", function () { copyText(cmdText(), this); });
+
+  /* ===== 启动：有服务就直写，没有就离线 ===== */
+  function setLead(mode) {
+    if (mode === "online") {
+      leadEl.innerHTML = "点选即写入 <code>scripts/xs.config.json</code>，下一轮对话自动生效，不用重开对话。";
+    } else if (mode === "broken") {
+      leadEl.textContent = "配置文件读不出来，先修好它再改设置。";
+    } else {
+      leadEl.textContent = "离线模式：点选只生成编码，复制给 AI 执行后才真正生效。";
+    }
+  }
+
+  function startOffline(reason) {
+    state.mode = "offline";
+    state.base = clone(LAST_SYNC);
+    state.cur = clone(LAST_SYNC);
+    badge("离线模式", "off");
+    setLead("offline");
+    banner("离线模式（" + reason + "）：这一页读不到真实配置，点选只生成编码，需要复制给 AI 执行。", "warn");
+    refresh();
+  }
+
+  /* 服务活着但配置坏了：和「连不上」不是一回事，要把服务端的话原样念出来 */
+  function startBroken(msg) {
+    state.mode = "offline";
+    state.base = clone(LAST_SYNC);
+    state.cur = clone(LAST_SYNC);
+    badge("配置读取失败", "err");
+    setLead("broken");
+    banner("服务在跑，但读不了 xs.config.json：" + msg + "。修好这个文件再刷新；或让 AI 用默认值重建它。", "err");
+    refresh();
+  }
+
+  function start() {
+    if (location.protocol === "file:") { startOffline("本地文件"); return; }
+    var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 2500);
+    fetch("/api/config", { cache: "no-store", signal: ctrl ? ctrl.signal : undefined })
+      .then(function (r) {
+        if (r.status >= 500) {
+          return r.json().catch(function () { return {}; }).then(function (j) {
+            var e = new Error(j.error || ("HTTP " + r.status));
+            e.serverError = j.error || ("HTTP " + r.status);
+            throw e;
+          });
+        }
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
+      .then(function (j) {
+        clearTimeout(timer);
+        if (!j || !j.ok || !j.config) throw new Error("返回格式不对");
+        state.mode = "online";
+        state.version = j.version || "";
+        state.plan = j.plan || null;
+        state.base = clone(j.config);
+        state.cur = clone(j.config);
+        badge("在线 · 点选即保存", "on");
+        setLead("online");
+        banner("");
+        refresh();
+      })
+      .catch(function (e) {
+        clearTimeout(timer);
+        if (e && e.serverError) { startBroken(e.serverError); return; }
+        if (e && e.name === "AbortError") { startOffline("服务无响应"); return; }
+        startOffline("服务不可达");
+      });
+  }
+
+  paintOpts();
+  start();
+})();
+</script>
+</body>
+</html>

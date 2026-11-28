@@ -1,0 +1,9 @@
+{
+  "backend": "ima",
+  "scope": "session",
+  "vision": "auto",
+  "kb_id": "",
+  "kb_folder": "",
+  "artifact": "微信.html",
+  "log_granularity": "month"
+}
