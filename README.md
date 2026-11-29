@@ -5,6 +5,7 @@
 [![Version](https://img.shields.io/badge/version-V0.1521-3fb950?labelColor=1b1f24)](https://github.com/YCW2012/shen-lingo/releases)
 [![Node](https://img.shields.io/badge/node-%E2%89%A518-4a9eff?labelColor=1b1f24)](https://nodejs.org)
 [![Runtime](https://img.shields.io/badge/deps-zero-8a8a90?labelColor=1b1f24)](#install)
+[![License: MIT](https://img.shields.io/badge/license-MIT-3fb950?labelColor=1b1f24)](LICENSE)
 
 `shen-lingo` 是一个 AI 扮演技能包，形体是一份 `SKILL.md` 加一组 Node 脚本。挂到任何能跑 Node 的 Agent 上，跟它说一句「小深在吗」，它就会读之前的聊天记录和记忆，说出这一轮的话，然后把整段对话渲染成一个 `微信.html`——单文件、自包含，双击就能看。
 
@@ -140,4 +141,4 @@ node <SKILL_DIR>/scripts/xs.cjs sync-schema     # 改完 schema 后重烘焙页�
 
 ## 许可
 
-本仓库未附开源许可证。如需复用或再分发，请先联系仓库所有者。
+[MIT © 2026 YCW2012](LICENSE)：可商用、可修改、可闭源再分发，只需保留版权声明和许可证文本。软件按「原样」提供，无担保。
