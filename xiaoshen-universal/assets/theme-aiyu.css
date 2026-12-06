@@ -1,0 +1,335 @@
+/* 小深 · 爱语主题（theme=aiyu）
+ * 皮肤来源：抖音 @无机化合物 分享的「爱语 2.10.4」界面采集（design-tokens.json / theme.css）。
+ * 做法：**只覆盖变量与必要的组件外观，不改模板骨架**。这样微信主题（theme=wx）继续用原样式，
+ * 两个主题共用同一套 HTML 结构与页面内删除/多选逻辑，不做分叉复制。
+ *
+ * 采集基准：360dp 宽 / 3x 图 / MuMu Android 15。
+ * 关键值（全部取自 design-tokens.json，不臆造）：
+ *   页基底 #111111，列表画布 #292929，卡片 #2C2C2C，暖高层 #3E3738
+ *   主粉 #F2B8B5 / 其上文字 #381E72，操作粉 #EEA2AD（发出气泡/发送按钮）
+ *   紫容器 #4F378B / 图标 #EADDFF，主文字 #E6E1E5，次文字 #999999
+ *   气泡圆角 25dp，卡片圆角 20dp，头像 35dp/圆角 20，聊天气泡字号 15sp/行高 1.45
+ *   收到气泡白底黑字，发出气泡 #EEA2AD 白字，系统/时间胶囊 #565656
+ *
+ * 注意：模板里尖角、文件卡、支付卡、折叠条都直接吃 --wx-* 变量，
+ * 所以改这几个变量就能整体换皮，不用逐个组件重写——这也是不复制模板的理由。
+ */
+
+/* ===== 1. 变量层：一次性把微信配色换成爱语 Material 3 暗色 ===== */
+:root{
+  --wx-bg:#111111;
+  --wx-bubble-left:#FFFFFF;          /* 收到：白底（爱语用的是反直觉的亮收气泡） */
+  --wx-bubble-right:#EEA2AD;         /* 发出：操作粉 */
+  --wx-bubble-right-text:#FFFFFF;    /* 发出：白字 */
+  --wx-text:#E6E1E5;
+  --wx-time:#999999;
+  --wx-chip:rgba(255,255,255,.07);
+  --wx-chip-hover:rgba(255,255,255,.14);
+  --shen-blue:#4F378B;
+  --shen-blue-soft:#EADDFF;
+
+  /* 爱语专属变量（供下面的组件规则用，不影响微信主题） */
+  --ay-list:#292929;
+  --ay-card:#2C2C2C;
+  --ay-inset:#1E1E1E;
+  --ay-surface-input:#3C3C3C;
+  --ay-warm:#3E3738;
+  --ay-pink:#F2B8B5;
+  --ay-pink-strong:#EEA2AD;
+  --ay-on-pink:#381E72;
+  --ay-purple:#4F378B;
+  --ay-purple-icon:#EADDFF;
+  --ay-text:#E6E1E5;
+  --ay-text-2:#999999;
+  --ay-text-3:#938F99;
+  --ay-icon:#CAC4D0;
+  --ay-outline:#938F99;
+  --ay-outline-soft:#4A4A52;
+  --ay-divider:#E0E0E0;
+  --ay-danger:#D32F2F;
+  --ay-pill:#565656;
+}
+
+/* ===== 2. 底座 ===== */
+body{
+  background:var(--wx-bg);
+  color:var(--ay-text);
+  font-family:"Roboto","Noto Sans SC","Noto Sans CJK SC","Source Han Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
+  font-size:15px;
+  line-height:1.45;
+}
+.chat{
+  padding:16px 16px 28px;
+}
+
+/* ===== 3. 时间 / 系统分隔 ===== */
+.time{
+  color:var(--ay-text-2);
+  font-size:12px;
+  line-height:1.35;
+  margin:20px 0 8px;
+  letter-spacing:.01em;
+}
+.sys-note{
+  color:var(--ay-text);
+  background:var(--ay-pill);
+  border-radius:12px;
+  padding:3px 6px;
+  font-size:12px;
+  line-height:1.35;
+}
+.sys-note em{color:var(--ay-pink);}
+.sys-note em.ver{color:#9CC5FF;font-weight:500;}
+
+/* ===== 4. 行与气泡 =====
+   爱语实测：气泡圆角 25dp（几乎全圆头），行间距 12dp，头像 35dp 圆角 20。
+   模板的尖角（svg.tail）在这种大圆角下会显得割裂 —— 爱语真机没有尖角，
+   所以主题里直接隐藏尖角，纯圆角气泡。 */
+.row{
+  gap:8px;
+  margin-top:12px;
+}
+.bubble{
+  max-width:66%;
+  padding:10px 13px;
+  border-radius:25px;
+  font-size:15px;
+  line-height:1.45;
+  box-shadow:none;
+}
+.row.left .bubble{
+  background:var(--wx-bubble-left);
+  color:#000000;
+}
+.row.right .bubble{
+  background:var(--wx-bubble-right);
+  color:var(--wx-bubble-right-text);
+}
+/* 爱语无气泡尖角：隐藏模板生成的 svg.tail（保留 DOM，避免脚本判定变化） */
+.bubble > .tail{display:none !important;}
+
+/* ===== 5. 头像：35dp / 圆角 20 =====
+   注意：**只改尺寸与圆角，绝不写 background-image**。
+   头像图由 build_html 生成的 `.st-xxxx{background-image:url(...)}` 挂在同一个 .avatar 上，
+   本文件排在表情图样式块之后；这里一旦再写一次 background-image（哪怕只是渐变兜底），
+   同权重后者胜，会把每张真实头像全压成一块纯色——微信主题里"头像随消息变换"就没了。
+   底色只给 background-color，图片类一旦命中自然盖住它。 */
+.avatar{
+  flex:0 0 35px;
+  width:35px;
+  height:35px;
+  border-radius:20px;
+  box-shadow:none;
+  background-color:var(--ay-warm);
+  background-size:cover;
+  background-position:50% 16%;
+  background-repeat:no-repeat;
+}
+/* 右侧不出头像（模板硬约束），保留兜底样式以防将来加回 */
+.avatar.me{
+  background-color:var(--ay-warm);
+}
+.avatar.me::after{
+  line-height:35px;
+  font-size:14px;
+}
+
+/* ===== 6. 表情包：贴纸不套气泡，爱语里保持方形圆角 ===== */
+.row .sticker{
+  border-radius:8px;
+}
+.row.sticker{gap:12px;}
+
+/* ===== 7. 文件卡：改成爱语式 Material 卡片（20dp 圆角、卡片底色） ===== */
+.bubble.file,
+.row.right .bubble.file{
+  width:246px;
+  max-width:80%;
+  padding:12px 14px 10px;
+  background:var(--ay-card);
+  border-radius:20px;
+}
+.file-name{color:var(--ay-text);font-size:14px;line-height:1.4;}
+.file-meta{color:var(--ay-text-2);font-size:12px;}
+.file-src{color:var(--ay-text-2);font-size:12px;}
+/* 折角缺口必须跟着卡片底色走，否则白块露在深底上 */
+.file-icon::before{background:var(--ay-card);}
+
+/* ===== 8. 红包 / 转账卡：保留原形（金额卡红橙是业务语义，不随主题改），
+   仅把圆角与字体跟随爱语口径，避免一张卡片突兀地保持 6px 直角。 ===== */
+.row .bubble.pay .wx-pay{
+  border-radius:12px;
+}
+
+/* ===== 9. 按天折叠条 ===== */
+.day-head,.day-meta{color:var(--ay-text-2);font-size:12px;}
+
+/* ===== 10. 右键菜单：按爱语 Material 3 重做 =====
+   爱语弹窗是 M3 卡片：20dp 圆角、卡片底 #2C2C2C、无边框感、行高更松、粉色强调。
+   模板基线是微信的 10px 圆角 + 细描边 + 14px 字，主题里整段覆盖。 */
+.xs-menu{
+  min-width:156px;
+  padding:8px;
+  background:var(--ay-card);
+  border:0;
+  border-radius:20px;
+  box-shadow:0 10px 32px rgba(0,0,0,.56), 0 2px 8px rgba(0,0,0,.4);
+  font:15px/1.4 "Roboto","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
+}
+.xs-menu button{
+  padding:12px 14px;
+  border-radius:14px;
+  color:var(--ay-text);
+  font:inherit;
+  transition:background .14s ease;
+}
+.xs-menu button:hover{background:rgba(242,184,181,.14);}
+.xs-menu button:active{background:rgba(242,184,181,.22);}
+/* 危险项（删除这条）：M3 error 色，不用微信那套亮红 */
+.xs-menu button.danger{color:#FFB4AB;}
+.xs-menu button.danger:hover{background:rgba(255,180,171,.12);}
+/* 分隔线：M3 outline-variant，比微信那条更淡 */
+.xs-menu .sep{
+  height:1px;
+  margin:6px 10px;
+  background:var(--ay-outline-soft);
+  opacity:.7;
+}
+
+/* ===== 10b. 页内设置面板：全屏铺满 + M3 卡片口径 ===== */
+.xs-set{background:var(--wx-bg);}
+.xs-set-box{
+  max-width:600px;
+  color:var(--ay-text);
+  font-family:"Roboto","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
+}
+.xs-set-hd b{font-size:24px;font-weight:700;}
+.xs-set-sub{color:var(--ay-text-2);}
+.xs-x{
+  pointer-events:auto;
+  background:var(--ay-inset);
+  border:1px solid var(--ay-outline-soft);
+  color:var(--ay-text-2);
+  width:44px;height:44px;padding:0;
+  display:flex;align-items:center;justify-content:center;
+  border-radius:50%;
+  font-size:24px;line-height:1;
+  box-shadow:0 6px 20px rgba(0,0,0,.45);
+}
+.xs-x:hover{background:var(--ay-card);color:var(--ay-text);}
+.xs-x:active{transform:scale(.94);}
+.xsgrp{
+  background:var(--ay-card);
+  border-radius:24px;
+  padding:18px;
+}
+.xsgrp h3{color:var(--ay-text-3);font-size:13.5px;}
+.xsgrp h3 em{color:var(--ay-text-3);opacity:.85;}
+.xsopt{
+  background:var(--ay-inset);
+  border:1px solid var(--ay-outline-soft);
+  border-radius:20px;
+  padding:13px 15px;
+  color:var(--ay-text);
+}
+.xsopt b{font-size:14.5px;}
+.xsopt span{color:var(--ay-text-3);}
+.xsopt.on{
+  background:var(--ay-pink-strong);
+  border-color:var(--ay-pink-strong);
+  color:#FFFFFF;
+}
+.xsopt.on span{color:rgba(255,255,255,.86);}
+/* 每项示意图 */
+.xsdemo{
+  background:var(--ay-inset);
+  border:1px solid var(--ay-outline-soft);
+  border-radius:20px;
+}
+.xsnd{
+  background:var(--ay-card);
+  border:1px solid var(--ay-outline-soft);
+  border-radius:10px;
+  color:var(--ay-text);
+}
+.xsnd.hi{
+  border-color:var(--ay-pink-strong);
+  color:var(--ay-pink-strong);
+  background:rgba(242,184,181,.14);
+}
+.xsnd.dim{color:var(--ay-text-3);}
+.xsnd.dash{border-style:dashed;color:var(--ay-text-3);}
+.xsar{color:var(--ay-text-3);}
+.xslb{color:var(--ay-text-2);}
+.xsbars i{
+  border-color:var(--ay-pink-strong);
+  background:rgba(242,184,181,.16);
+  border-radius:6px;
+}
+.xsro b{color:var(--ay-text-3);}
+.xs-tip{color:var(--ay-text-3);font-size:12px;}
+/* 右下角待保存 */
+.xs-save{
+  background:var(--ay-pink-strong);
+  color:#FFFFFF;
+  border-radius:20px;
+  padding:13px 28px;
+  font-size:14px;
+  font-weight:600;
+  box-shadow:0 10px 26px rgba(0,0,0,.5);
+}
+.xs-set-toast{
+  background:var(--ay-card);
+  color:var(--ay-text);
+  border:1px solid var(--ay-outline-soft);
+  border-radius:20px;
+}
+.xs-set-toast em{color:var(--ay-pink-strong);}
+/* 旧编码框已取消，留空规则避免旧页面闪一下 */
+.xs-set-code{display:none;}
+.xs-set-tip{color:var(--ay-text-3);font-size:12px;}
+
+/* ===== 10c. 轻提示 / 多选条 ===== */
+.xs-toast{
+  background:var(--ay-card);
+  color:var(--ay-text);
+  border-radius:20px;
+  padding:11px 18px;
+  font-size:14px;
+  box-shadow:0 8px 24px rgba(0,0,0,.5);
+}
+.xs-selbar{
+  background:var(--ay-warm);
+  border-top:1px solid var(--ay-outline-soft);
+  color:var(--ay-text);
+  font-size:15px;
+  padding:10px 14px;
+}
+.xs-selbar button{color:var(--ay-text);}
+.xs-selbar .act{color:var(--ay-pink);}
+.xs-selbar .act[disabled]{color:var(--ay-text-3);opacity:.5;}
+.xs-selmode .row.xs-sel::before,
+.xs-selmode .row.xs-sel::after{
+  /* 选中态：爱语粉，替换微信绿 */
+  background:var(--ay-pink-strong);
+  border-color:var(--ay-pink-strong);
+}
+
+/* ===== 11. 窄屏 ===== */
+@media (max-width:440px){
+  .bubble{max-width:72%;}
+  .avatar{flex-basis:32px;width:32px;height:32px;border-radius:18px;}
+  .avatar.me::after{line-height:32px;}
+  .row{gap:6px;}
+  .row.sticker{gap:10px;}
+}
+
+/* ===== 12. 打印：爱语是纯暗色皮肤，打印仍需可读，交给模板 @media print 兜底，
+   这里只补一条白底黑字，防止暗色变量把纸面打黑 ===== */
+@media print{
+  body{background:#fff;color:#111;}
+  .row.left .bubble{background:#f2f2f2;color:#111;}
+  .row.right .bubble{background:#f2f2f2;color:#111;}
+  .bubble.file,.row.right .bubble.file{background:#f2f2f2;}
+  .file-icon::before{background:#f2f2f2;}
+}
