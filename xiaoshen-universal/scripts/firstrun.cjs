@@ -66,7 +66,26 @@ function resolveOut(raw) {
 }
 const OUT = resolveOut(argOne('out', ARTIFACT_NAME));
 const out = OUT.abs;
+/* 本包版本号：--sys version 默认用它 */
+const PKG_VERSION = (() => {
+  try { return fs.readFileSync(path.join(SKILL_ROOT, 'VERSION'), 'utf8').trim(); } catch { return ''; }
+})();
 const says = argAll('say');
+/* --sys 系统提示条：可重复。两种取值：
+ *   --sys version        版本更新提示（版本号自动取本包 VERSION）
+ *   --sys setting        设置更改提示
+ * 也接受带参写法 --sys "version:V1.0956" 显式指定版本号。
+ * 落在消息流里就是微信那种居中系统提示，不用在对话正文里写英文。 */
+const sysArgs = argAll('sys');
+function parseSys(raw, pkgVersion) {
+  const s = String(raw || '').trim();
+  const low = s.toLowerCase();
+  if (low === 'setting' || low === 'settings') return { kind: 'setting' };
+  if (low === 'version' || low === 'update' || low === '') return { kind: 'version', v: pkgVersion };
+  const m = s.match(/^(?:version|update)\s*[:：]\s*(.+)$/i);
+  if (m) return { kind: 'version', v: m[1].trim() };
+  return { kind: 'version', v: pkgVersion };
+}
 const userText = argOne('user', '');
 
 /* ---------- 会话号：显式注入，不在 cwd 落 .xs_session ----------
@@ -106,11 +125,23 @@ const fail = (stage, err) => {
 let sid;
 try { sid = runJson(STORE, ['sid']); } catch (e) { fail('sid（存储脚本不可用：IMA 不可达或本地目录不可写）', e); }
 
-// 本轮消息：可选 user + 小深的 1~6 条台词（不传则用最小招呼语）
-const lines = (says.length ? says : ['在的。', '刚看到你发来的包，我看看。']).slice(0, 6);
+/* 本轮消息：可选 user + 小深的 0~6 条台词。
+ * 关键规则（2026-12-06 用户实测）：带了 --sys 但一条 --say 都没给 = 纯运维轮（只发包/只改设置），
+ * 这一轮**她一句话都不说**，页面里只留系统提示条。绝不能默认塞「在的。」这类招呼语——
+ * 那正是「用户只发了个包，她却凭空回复」的根源。
+ * 既没 --say 也没 --sys 时才退回最小招呼语（兼容旧调用）。 */
+const lines = says.length
+  ? says.slice(0, 6)
+  : (sysArgs.length ? [] : ['在的。', '刚看到你发来的包，我看看。']);
 const msgs = [];
 if (userText) msgs.push({ r: 'user', c: userText });
 msgs.push(...lines.map((c, i) => ({ r: 'shen', e: i === 0 ? '开心' : '平静', c })));
+/* 系统提示条排在台词之后：视觉上是「她说完 → 系统提示已更新/设置已更改」 */
+sysArgs.forEach(raw => {
+  const s = parseSys(raw, PKG_VERSION);
+  msgs.push({ sys: s });
+});
+if (!msgs.length) throw new Error('本轮既没有台词也没有系统提示，没有任何内容可写入');
 
 const tmpTurn = path.join(os.tmpdir(), `xs_firstrun_turn_${process.pid}.json`);
 fs.writeFileSync(tmpTurn, JSON.stringify(msgs), 'utf8');

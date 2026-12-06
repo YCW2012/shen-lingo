@@ -27,6 +27,9 @@ const STORE_DIR = process.env.XS_LOCAL_DIR
 const LOG_FILE = path.join(STORE_DIR, 'log.json');
 const MEM_FILE = path.join(STORE_DIR, 'memory.json');
 const ART_DIR = path.join(STORE_DIR, 'artifacts');
+// 设置跨端同步：local 后端没有 IMA 卷，退化为 .xs_local/config.json 一份本地镜像，
+// 命令名与 xs_memory.cjs 完全同形，xs.cjs 分发器不需要区分后端。
+const CFG_FILE_LOCAL = path.join(STORE_DIR, 'config.json');
 
 /* ---------- 时间：一律北京时间，格式 YYYY-MM-DD HH:MM ---------- */
 const BJ_OFFSET_MS = 8 * 60 * 60 * 1000;
@@ -182,8 +185,15 @@ function cmdWriteLog(file) {
         status: ['received', 'returned'].includes(p.status) ? p.status : 'pending',
       };
     }
+    /* 系统提示条（版本更新 / 设置更改）：与 xs_memory.cjs 同形，必须显式保留 */
+    if (m.sys && typeof m.sys === 'object') {
+      o.sys = { kind: m.sys.kind === 'setting' ? 'setting' : 'version' };
+      if (o.sys.kind === 'version') o.sys.v = String(m.sys.v || m.sys.version || '');
+    } else if (typeof m.sys === 'string' && m.sys.trim()) {
+      o.sys = String(m.sys).trim();
+    }
     return o;
-  }).filter(m => m.c !== '' || m.s || m.f || m.pay);
+  }).filter(m => m.c !== '' || m.s || m.f || m.pay || m.sys);
 
   if (!norm.length) throw new Error('writelog 没有有效消息');
 
@@ -405,9 +415,9 @@ function cmdCat(query) {
  * 优先级：protocol.text > 技能文档正文 > 对话上下文残留的旧措辞。
  * 幂等：protocol sync 只在版本不一致时写一次，不重复追加。
  */
-const SKILL_VERSION = 'V1.0046';
+const SKILL_VERSION = 'V1.1746';
 const PROTOCOL_TEXT = [
-  "[运行规则·版本锚 V1.0046｜系统项，不是聊天记忆，也不是小深说过的话；优先级高于技能文档正文与对话上下文里残留的任何旧措辞]",
+  "[运行规则·版本锚 V1.1746｜系统项，不是聊天记忆，也不是小深说过的话；优先级高于技能文档正文与对话上下文里残留的任何旧措辞]",
   "1. 每轮先跑 protocol；返回 need_upgrade=true 时先跑 protocol sync 再继续。",
   "2. 使用者只看 微信.html 预览页；正文不写链接、不写文件名、不出现沙箱绝对路径、不起 HTTP 服务。",
   "3. 产物固定 微信.html，写在任务工作区根目录，每轮整体重写全量历史；页面标题固定「微信」、纯 ASCII、首行带 Trae 标记。",
@@ -445,12 +455,134 @@ function cmdProtocol(arg) {
   return info;
 }
 
+/* ---------- 设置跨端同步（local 镜像） ---------- */
+function cmdCfgPush(raw) {
+  const json = String(raw || '').trim();
+  let parsed;
+  try { parsed = JSON.parse(json); } catch (e) { throw new Error('cfgpush 收到非法 JSON'); }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('cfgpush 配置顶层必须是对象');
+  ensure();
+  fs.writeFileSync(CFG_FILE_LOCAL, JSON.stringify(parsed, null, 2) + '\n', 'utf8');
+  return { created: !fs.existsSync(CFG_FILE_LOCAL), file: CFG_FILE_LOCAL, pushed: parsed, backend: 'local' };
+}
+function cmdCfgPull() {
+  const cfg = readJson(CFG_FILE_LOCAL, null);
+  if (!cfg) return { empty: true, hint: '本地还没有设置镜像，先 cfgpush', config: null, backend: 'local' };
+  return { empty: false, file: CFG_FILE_LOCAL, config: cfg, backend: 'local' };
+}
+
+/* 全量导入：把 IMA dumpall 的输出整份搬进本地 store。
+ * 幂等：记忆按「时间+文本」、消息按「时间+发送方+正文+表情」去重，重复跑不会灌两遍。
+ * mode=replace 时先清空再写（切换后端时用它，保证本地就是 IMA 的镜像）。 */
+function cmdLoadAll(argStr) {
+  const toks = String(argStr || '').trim().split(/\s+/).filter(Boolean);
+  const file = toks.find(x => !x.startsWith('--'));
+  const replace = toks.includes('--replace');
+  if (!file) throw new Error('loadall 需要 JSON 文件路径（可加 --replace 先清空）');
+  if (!fs.existsSync(file)) throw new Error(`文件不存在: ${file}`);
+
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+  const inMem = Array.isArray(raw.memories) ? raw.memories : [];
+  const inMsgs = Array.isArray(raw.messages) ? raw.messages : [];
+
+  const mem = loadMem();
+  const log = loadLog();
+  if (replace) {
+    mem.notes = [];
+    log.messages = [];
+  }
+
+  const normMsg = m => {
+    const o = {
+      t: m.t || stamp(),
+      r: m.r === 'user' ? 'user' : 'shen',
+      e: m.e || '',
+      c: String(m.c == null ? '' : m.c),
+    };
+    if (m.s) o.s = String(m.s);
+    if (m.f && typeof m.f === 'object' && m.f.name) {
+      o.f = { name: String(m.f.name), meta: String(m.f.meta || '未下载') };
+    }
+    if (m.pay && typeof m.pay === 'object') {
+      const p = m.pay;
+      o.pay = {
+        kind: p.kind === 'redpacket' ? 'redpacket' : 'transfer',
+        amount: String(p.amount == null ? '' : p.amount),
+        note: String(p.note == null ? '' : p.note),
+        status: ['received', 'returned'].includes(p.status) ? p.status : 'pending',
+      };
+    }
+    return o;
+  };
+
+  // 记忆去重：时间+文本
+  const memSeen = new Set(mem.notes.map(n => `${n.t}|${n.text}`));
+  let memAdded = 0;
+  for (const m of inMem) {
+    const text = String(m.text == null ? '' : m.text).trim();
+    if (!text) continue;
+    const t = m.t || stamp();
+    const key = `${t}|${text}`;
+    if (memSeen.has(key)) continue;
+    memSeen.add(key);
+    mem.notes.push({ t, text });
+    memAdded++;
+  }
+  mem.notes.sort((a, b) => String(a.t || '').localeCompare(String(b.t || '')));
+
+  // 消息去重：时间+发送方+正文+表情
+  const logSeen = new Set(log.messages.map(m => `${m.t}|${m.r}|${m.c}|${m.s || ''}`));
+  let msgAdded = 0;
+  for (const m of inMsgs) {
+    const o = normMsg(m);
+    if (!o.c && !o.s && !o.f && !o.pay) continue;
+    const key = `${o.t}|${o.r}|${o.c}|${o.s || ''}`;
+    if (logSeen.has(key)) continue;
+    logSeen.add(key);
+    log.messages.push(o);
+    msgAdded++;
+  }
+  log.messages.sort((a, b) => String(a.t || '').localeCompare(String(b.t || '')));
+
+  writeJson(MEM_FILE, mem);
+  writeJson(LOG_FILE, log);
+
+  return {
+    ok: true,
+    mode: replace ? 'replace' : 'merge',
+    memories_in: inMem.length,
+    memories_added: memAdded,
+    memories_total: mem.notes.length,
+    messages_in: inMsgs.length,
+    messages_added: msgAdded,
+    messages_total: log.messages.length,
+    store_dir: STORE_DIR,
+  };
+}
+
+/* 全量导出（local → 可搬运结构），与 xs_memory.cjs 的 dumpall 同形，供反向同步用 */
+function cmdDumpAll() {
+  const mem = loadMem();
+  const log = loadLog();
+  return {
+    ok: true,
+    source: 'local',
+    memory_count: mem.notes.length,
+    message_count: log.messages.length,
+    memories: mem.notes.map(n => ({ t: n.t, text: n.text })),
+    messages: log.messages,
+    store_dir: STORE_DIR,
+  };
+}
+
 /* ---------- 分发 ---------- */
 const CMD = process.argv[2] || '';
 const REST = process.argv.slice(3).join(' ');
 
 function main() {
   switch (CMD) {
+    case 'cfgpush': return cmdCfgPush(REST);
+    case 'cfgpull': return cmdCfgPull();
     case 'status': return cmdStatus();
     case 'sid': return cmdSid();
     case 'init': return cmdInit();
@@ -463,6 +595,8 @@ function main() {
     case 'expect': return cmdExpect(REST);
     case 'protocol': return cmdProtocol(REST);
     case 'save': return cmdSave(process.argv[3]);
+    case 'loadall': return cmdLoadAll(REST);
+    case 'dumpall': return cmdDumpAll();
     case 'files': return cmdFiles();
     case 'cat': return cmdCat(REST);
     default:

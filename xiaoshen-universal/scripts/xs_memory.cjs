@@ -47,6 +47,12 @@ const KB_ID = process.env.XS_KB_ID || 'ima_kb_IXtlip39';
 const KB_FOLDER_NAME = process.env.XS_KB_FOLDER || '小深';
 const VOL_PREFIX = '小深·记忆-';
 const LOG_PREFIX = '小深·聊天记录-';
+/* 设置跨端同步卷：固定标题、不带会话号——换端/换会话都要读到同一份设置。
+ * 行格式 `XSCFG|<base64(json)>`：base64 避开 IMA 对正文里标点/反斜杠的 markdown 转义
+ * （同一卷里聊天记录已被 `\_` 坑过，配置 JSON 更经不起转义）。
+ * 追加写、取最后一条有效行，天然带时间戳顺序，不需要「更新笔记」接口。 */
+const CFG_PREFIX = '小深·设置-';
+const CFG_TITLE = () => `${CFG_PREFIX}${bjNow().getUTCFullYear()}${pad(bjNow().getUTCMonth() + 1)}`;
 
 /* ---------- 会话隔离 ----------
  * 目的：不同会话（不同 Agent、不同对话）的聊天记录、记忆状态、产物文件互不合并。
@@ -307,6 +313,52 @@ function cmdSid() {
   };
 }
 
+/* ---------- 设置跨端同步 ----------
+ * push：把调用方（xs.cjs）传来的配置 JSON 追加成一行到固定设置卷。
+ * pull：读设置卷最后一条 XSCFG 行，base64 解回对象；卷不存在返回 empty。
+ * 两个命令都不带 sid —— 设置是「人」的，不是「某次对话」的。
+ */
+function cfgVolume() {
+  return listAllNotes().find(n => String(n.title || '').startsWith(CFG_PREFIX)) || null;
+}
+function cmdCfgPush(raw) {
+  const json = String(raw || '').trim();
+  if (!json) throw new Error('cfgpush 需要配置 JSON 字符串');
+  let parsed;
+  try { parsed = JSON.parse(json); } catch (e) { throw new Error('cfgpush 收到非法 JSON'); }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('cfgpush 配置顶层必须是对象');
+  const line = `XSCFG|${Buffer.from(JSON.stringify(parsed), 'utf8').toString('base64')}`;
+  const title = CFG_TITLE();
+  const vol = cfgVolume();
+  if (!vol) {
+    const d = ima('openapi/note/v1/import_doc', {
+      content_format: 1,
+      content: `# ${title}\n\n${line}\n`,
+    });
+    return { created: true, title, note_id: d.note_id, pushed: parsed };
+  }
+  ima('openapi/note/v1/append_doc', {
+    note_id: vol.note_id, content_format: 1, content: `\n${line}\n`,
+  });
+  return { created: false, title: vol.title, note_id: vol.note_id, pushed: parsed };
+}
+function cmdCfgPull() {
+  const vol = cfgVolume();
+  if (!vol) return { empty: true, hint: 'IMA 里还没有设置卷，先 cfgpush', config: null };
+  const d = ima('openapi/note/v1/get_doc_content', { note_id: vol.note_id, target_content_format: 1 });
+  const lines = String(d.content || '').split('\n').map(s => s.trim()).filter(s => s.startsWith('XSCFG|'));
+  if (!lines.length) return { empty: true, hint: '设置卷里没有 XSCFG 行', config: null };
+  const last = lines[lines.length - 1].slice('XSCFG|'.length).trim();
+  let cfg;
+  try { cfg = JSON.parse(Buffer.from(last, 'base64').toString('utf8')); }
+  catch (e) { throw new Error('设置行解析失败（base64 损坏）'); }
+  return {
+    empty: false, title: vol.title, note_id: vol.note_id, modify_time: vol.modify_time,
+    config: cfg, lines: lines.length,
+    hint: '这是 IMA 里最近一次推送的设置；本地若不同，由 xs.cjs 决定如何回填。',
+  };
+}
+
 function cmdStatus() {
   const creds = resolveCreds();
   const cred = { source: creds.source, ok: !!(creds.clientId && creds.apiKey) };
@@ -461,13 +513,12 @@ function looseParseLog(line) {
     const m = line.match(new RegExp(`"${k}"\\s*:\\s*"([^"]*)"`));
     return m ? m[1] : '';
   };
-  const ci = line.indexOf('"c":"');
+  /* 抽 c：必须用正则精确吃到"这个字段自己的"收尾引号。
+     早先用 lastIndexOf('"') 会把后面 pay/sys 字段也一起吞进来，
+     结果 c 里塞了 `","sys":{"kind":"version...` 这种垃圾，渲染成一条乱码气泡。 */
   let c = '';
-  if (ci >= 0) {
-    const rest = line.slice(ci + 5);
-    const end = rest.lastIndexOf('"');
-    c = end >= 0 ? rest.slice(0, end) : rest;
-  }
+  const cm = line.match(/"c"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+  if (cm) c = cm[1];
   const t = field('t');
   const r = field('r');
   const s = field('s');
@@ -476,7 +527,15 @@ function looseParseLog(line) {
   const pay = pm
     ? { kind: unmangle(pm[1]) || 'redpacket', amount: pm[2] === undefined ? '' : unmangle(pm[2]), note: pm[3] === undefined ? '' : unmangle(pm[3]), status: unmangle(pm[4] || 'pending') }
     : null;
-  if (!t && !r && !c && !s && !pay) return null;
+  /* 系统提示条：IMA 会把内层 { 也转义成 \{，与 pay 同一个坑。
+     两种形态都要认：{"kind":"version","v":"V1.1746"} / {"kind":"setting"} */
+  let sys = null;
+  const sm = line.match(/"sys"\\?:\s*\\?\{\s*"?kind"?\s*:\s*"([^"]*)"(?:\s*,\s*"?v"?\s*:\s*"([^"]*)")?/);
+  if (sm) {
+    const kind = unmangle(sm[1]) === 'setting' ? 'setting' : 'version';
+    sys = kind === 'setting' ? { kind } : { kind, v: sm[2] === undefined ? '' : unmangle(sm[2]) };
+  }
+  if (!t && !r && !c && !s && !pay && !sys) return null;
   return {
     t: unmangle(t),
     r: r === 'user' ? 'user' : 'shen',
@@ -484,6 +543,7 @@ function looseParseLog(line) {
     c: unmangle(c),
     ...(s ? { s: unmangle(s) } : {}),
     ...(pay ? { pay } : {}),
+    ...(sys ? { sys } : {}),
   };
 }
 
@@ -501,7 +561,7 @@ function parseLog(content) {
     }
     if (!/^\\?\{\s*"t"\s*:/.test(line)) continue; // 不是消息行（标题、说明等），跳过
     const o = looseParseLog(line);
-    if (o && (o.c || o.s)) out.push(o);
+    if (o && (o.c || o.s || o.pay || o.sys)) out.push(o);
   }
   return out;
 }
@@ -581,8 +641,20 @@ function cmdWriteLog(file) {
     const o = { t: m.t || stamp(), r: m.r === 'user' ? 'user' : 'shen', e: m.e || '', c: String(m.c == null ? '' : m.c) };
     if (m.s) o.s = String(m.s); // 表情包消息：s 存表情描述，渲染时优先于 c
     if (m.pay) o.pay = m.pay; // 红包/转账卡片：{ kind, amount, note, status }
+    if (m.f && typeof m.f === 'object') {
+      o.f = { name: String(m.f.name || ''), meta: String(m.f.meta || '未下载') };
+      if (!o.f.name) delete o.f;
+    }
+    /* 系统提示条（版本更新 / 设置更改）：结构 { kind:'version', v:'V1.1746' } 或 { kind:'setting' }。
+       必须显式保留，否则归一化会把 sys 丢掉，页面永远渲染不出来。 */
+    if (m.sys && typeof m.sys === 'object') {
+      o.sys = { kind: m.sys.kind === 'setting' ? 'setting' : 'version' };
+      if (o.sys.kind === 'version') o.sys.v = String(m.sys.v || m.sys.version || '');
+    } else if (typeof m.sys === 'string' && m.sys.trim()) {
+      o.sys = String(m.sys).trim();   // 兼容旧式纯文本提示
+    }
     return o;
-  }).filter(m => m.c !== '' || m.s || m.pay);
+  }).filter(m => m.c !== '' || m.s || m.pay || m.f || m.sys);
   if (!norm.length) throw new Error('writelog 没有有效消息');
 
   const body = norm.map(m => `- ${JSON.stringify(m)}`).join('\n');
@@ -915,9 +987,9 @@ async function cmdReadFile(query) {
  * 优先级：protocol.text > 技能文档正文 > 对话上下文残留的旧措辞。
  * 幂等：protocol sync 只在版本不一致时写一次，不重复追加。
  */
-const SKILL_VERSION = 'V1.0046';
+const SKILL_VERSION = 'V1.1746';
 const PROTOCOL_TEXT = [
-  "[运行规则·版本锚 V1.0046｜系统项，不是聊天记忆，也不是小深说过的话；优先级高于技能文档正文与对话上下文里残留的任何旧措辞]",
+  "[运行规则·版本锚 V1.1746｜系统项，不是聊天记忆，也不是小深说过的话；优先级高于技能文档正文与对话上下文里残留的任何旧措辞]",
   "1. 每轮先跑 protocol；返回 need_upgrade=true 时先跑 protocol sync 再继续。",
   "2. 使用者只看 微信.html 预览页；正文不写链接、不写文件名、不出现沙箱绝对路径、不起 HTTP 服务。",
   "3. 产物固定 微信.html，写在任务工作区根目录，每轮整体重写全量历史；页面标题固定「微信」、纯 ASCII、首行带 Trae 标记。",
@@ -962,7 +1034,272 @@ function cmdProtocol(arg) {
   return info;
 }
 
+/* 全量导出：把 IMA 里所有「小深」卷（不分会话、不分单/多对话模式）取回成可搬运的结构。
+ * 用途：backend 在 ima ↔ local 之间切换时，把历史数据整份搬过去，不让旧对话丢。
+ * 不过滤 sid —— 切换后端就是要「全部取回来」，会话隔离在搬运后由 scope 重新决定。 */
+function cmdDumpAll() {
+  const notes = listAllNotes();
+  const memVols = notes
+    .filter(n => String(n.title || '').startsWith(VOL_PREFIX))
+    .sort((a, b) => String(a.title).localeCompare(String(b.title)));
+  const logVols = notes
+    .filter(n => matchLogNote(n.title))
+    .sort((a, b) => Number(a.modify_time || 0) - Number(b.modify_time || 0));
+
+  const memories = [];
+  let memRequests = 0;
+  for (const v of memVols) {
+    let content = '';
+    try {
+      const d = ima('openapi/note/v1/get_doc_content', { note_id: v.note_id, target_content_format: 1 });
+      content = String(d.content || '');
+    } catch (e) { continue; }
+    memRequests++;
+    // 记忆卷正文是 "- [时间] 文本" 行；IMA 取回时会渲染成 "* \[时间] 文本"（列表符变 *、中括号被转义）
+    // 所以先剥列表符，再还原 \[ \] 转义，然后才匹配。系统锚/版本标记不是记忆，跳过。
+    for (const raw of content.split('\n')) {
+      let line = raw.trim().replace(/^[-*+]\s+/, '');
+      if (!line) continue;
+      if (/^XSVER\|/.test(line) || /^PROTO\|/.test(line)) continue;
+      line = line.replace(/\\([\[\]\\`*_{}])/g, '$1');
+      const m = line.match(/^\[([^\]]+)\]\s*([\s\S]*)$/);
+      if (!m) continue;
+      const text = m[2].trim();
+      if (!text) continue;
+      // 系统锚 / 版本锚 / 协议行不是记忆，别搬（有些老卷把 XSVER| 写在 [时间] 后面）
+      if (/系统锚|运行规则/.test(m[1])) continue;
+      if (/^(XSVER|PROTO)\|/.test(text)) continue;
+      memories.push({ t: m[1], text, _vol: v.title });
+    }
+  }
+
+  const messages = [];
+  let logRequests = 0;
+  const seen = new Set();
+  for (const v of logVols) {
+    let content = '';
+    try {
+      const d = ima('openapi/note/v1/get_doc_content', { note_id: v.note_id, target_content_format: 1 });
+      content = String(d.content || '');
+    } catch (e) { continue; }
+    logRequests++;
+    for (const m of parseLog(content)) {
+      const key = `${m.t}|${m.r}|${m.c}|${m.s || ''}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      messages.push(m);
+    }
+  }
+  // 旧→新，保证搬到本地后顺序与 IMA 一致
+  messages.sort((a, b) => String(a.t || '').localeCompare(String(b.t || '')));
+  memories.sort((a, b) => String(a.t || '').localeCompare(String(b.t || '')));
+
+  return {
+    ok: true,
+    source: 'ima',
+    memory_volumes: memVols.map(v => ({ title: v.title, note_id: v.note_id })),
+    log_volumes: logVols.map(v => ({ title: v.title, note_id: v.note_id })),
+    memory_count: memories.length,
+    message_count: messages.length,
+    requests: memRequests + logRequests,
+    memories,
+    messages,
+  };
+}
+
+/* 把「所有带会话后缀的卷」并进「纯月份共享卷」，供 scope 从 session 切到 shared 时用。
+ * 为什么要并：shared 模式下 read 只认纯月份卷（小深·记忆-YYYYMM），带 -sid 后缀的旧卷全都读不到，
+ * 用户会以为「换了作用域以前的话就没了」。
+ * 幂等：先 dump 全部，再按「纯月份卷」重组，已有内容不重复写。 */
+function cmdMergeShared() {
+  const notes = listAllNotes();
+  const all = cmdDumpAll();           // 已跨全部卷收集并去重
+  const mem = all.memories || [];
+  const msgs = all.messages || [];
+
+  // 目标：本月纯月份卷（不带 sid）。已有就直接追加，没有就新建。
+  const wantMem = `${VOL_PREFIX}${bjNow().getUTCFullYear()}${pad(bjNow().getUTCMonth() + 1)}`;
+  const wantLog = `${LOG_PREFIX}${bjNow().getUTCFullYear()}${pad(bjNow().getUTCMonth() + 1)}`;
+
+  // 现有目标卷里已有什么，避免重复
+  const existMem = new Set();
+  const existLog = new Set();
+  const targetMemVol = notes.find(n => String(n.title || '') === wantMem);
+  const targetLogVol = notes.find(n => String(n.title || '') === wantLog);
+  if (targetMemVol) {
+    try {
+      const d = ima('openapi/note/v1/get_doc_content', { note_id: targetMemVol.note_id, target_content_format: 1 });
+      for (const raw of String(d.content || '').split('\n')) {
+        let line = raw.trim().replace(/^[-*+]\s+/, '');
+        if (!line) continue;
+        line = line.replace(/\\([\[\]\\`*_{}])/g, '$1');
+        const m = line.match(/^\[([^\]]+)\]\s*([\s\S]*)$/);
+        if (!m) continue;
+        const t = m[2].trim();
+        if (!t || /系统锚|运行规则/.test(m[1]) || /^(XSVER|PROTO)\|/.test(t)) continue;
+        existMem.add(`${m[1]}|${t}`);
+      }
+    } catch {}
+  }
+  if (targetLogVol) {
+    try {
+      const d = ima('openapi/note/v1/get_doc_content', { note_id: targetLogVol.note_id, target_content_format: 1 });
+      for (const m of parseLog(String(d.content || ''))) existLog.add(`${m.t}|${m.r}|${m.c}|${m.s || ''}`);
+    } catch {}
+  }
+
+  const memLines = [];
+  for (const m of mem) {
+    const t = String(m.text == null ? '' : m.text).trim();
+    if (!t) continue;
+    const key = `${m.t}|${t}`;
+    if (existMem.has(key)) continue;
+    existMem.add(key);
+    memLines.push(`- [${m.t}] ${t}`);
+  }
+  const freshMsgs = [];
+  for (const m of msgs) {
+    const key = `${m.t}|${m.r}|${m.c}|${m.s || ''}`;
+    if (existLog.has(key)) continue;
+    existLog.add(key);
+    freshMsgs.push(m);
+  }
+
+  let memWritten = 0;
+  let msgWritten = 0;
+  if (memLines.length) {
+    const body = memLines.join('\n');
+    if (targetMemVol) {
+      ima('openapi/note/v1/append_doc', { note_id: targetMemVol.note_id, content_format: 1, content: `\n${body}\n` });
+      memWritten = memLines.length;
+    } else {
+      const d = ima('openapi/note/v1/import_doc', { content_format: 1, content: `# ${wantMem}\n\n${body}\n` });
+      memWritten = memLines.length;
+    }
+  }
+  if (freshMsgs.length) {
+    const body = freshMsgs.map(m => `- ${JSON.stringify(m)}`).join('\n');
+    if (targetLogVol) {
+      ima('openapi/note/v1/append_doc', { note_id: targetLogVol.note_id, content_format: 1, content: `\n${body}\n` });
+    } else {
+      ima('openapi/note/v1/import_doc', { content_format: 1, content: `# ${wantLog}\n\n${body}\n` });
+    }
+    msgWritten = freshMsgs.length;
+  }
+
+  return {
+    ok: true,
+    action: 'merge-shared',
+    target_memory_volume: wantMem,
+    target_log_volume: wantLog,
+    source: {
+      memory_volumes: (all.memory_volumes || []).map(v => v.title),
+      log_volumes: (all.log_volumes || []).map(v => v.title),
+    },
+    already_there: { memories: existMem.size - memLines.length, messages: existLog.size - freshMsgs.length },
+    written: { memories: memWritten, messages: msgWritten },
+    note: '旧会话卷已并入共享卷；随后 read 会读到全部历史。',
+  };
+}
+
+/* 全量导入：把 local dumpall 的输出搬回 IMA。
+ * 幂等：先 dump 现有全部卷做去重集合，只写新增的。
+ * 记忆写进当月记忆卷，聊天记录按消息时间戳还原到各自分卷，保留原时间。 */
+function cmdLoadAll(argStr) {
+  const toks = tokenize(argStr || '');
+  const file = toks.find(x => !x.startsWith('--'));
+  if (!file) throw new Error('loadall 需要 JSON 文件路径');
+  if (!fs.existsSync(file)) throw new Error(`文件不存在: ${file}`);
+
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const inMem = Array.isArray(raw.memories) ? raw.memories : [];
+  const inMsgs = Array.isArray(raw.messages) ? raw.messages : [];
+
+  const cur = cmdDumpAll();
+  const memSeen = new Set(cur.memories.map(m => `${m.t}|${m.text}`));
+  const msgSeen = new Set(cur.messages.map(m => `${m.t}|${m.r}|${m.c}|${m.s || ''}`));
+
+  // 记忆：成批追加到当月卷，一条一个 entry
+  let memAdded = 0;
+  const memLines = [];
+  for (const m of inMem) {
+    const text = String(m.text == null ? '' : m.text).trim();
+    if (!text) continue;
+    const t = m.t || stamp();
+    const key = `${t}|${text}`;
+    if (memSeen.has(key)) continue;
+    memSeen.add(key);
+    memLines.push(`- [${t}] ${text}`);
+    memAdded++;
+  }
+  if (memLines.length) {
+    const want = volTitle();
+    const vol = volumeByTitle(want);
+    const body = memLines.join('\n');
+    if (!vol) {
+      ima('openapi/note/v1/import_doc', { content_format: 1, content: `# ${want}\n\n${body}\n` });
+    } else {
+      ima('openapi/note/v1/append_doc', { note_id: vol.note_id, content_format: 1, content: `\n${body}\n` });
+    }
+  }
+
+  // 聊天记录：按时间戳归到对应分卷，一次写入一批
+  const fresh = [];
+  for (const m of inMsgs) {
+    const o = {
+      t: m.t || stamp(),
+      r: m.r === 'user' ? 'user' : 'shen',
+      e: m.e || '',
+      c: String(m.c == null ? '' : m.c),
+    };
+    if (m.s) o.s = String(m.s);
+    if (m.f && typeof m.f === 'object' && m.f.name) o.f = { name: String(m.f.name), meta: String(m.f.meta || '未下载') };
+    if (m.pay && typeof m.pay === 'object') {
+      const p = m.pay;
+      o.pay = {
+        kind: p.kind === 'redpacket' ? 'redpacket' : 'transfer',
+        amount: String(p.amount == null ? '' : p.amount),
+        note: String(p.note == null ? '' : p.note),
+        status: ['received', 'returned'].includes(p.status) ? p.status : 'pending',
+      };
+    }
+    if (!o.c && !o.s && !o.f && !o.pay) continue;
+    const key = `${o.t}|${o.r}|${o.c}|${o.s || ''}`;
+    if (msgSeen.has(key)) continue;
+    msgSeen.add(key);
+    fresh.push(o);
+  }
+  fresh.sort((a, b) => String(a.t || '').localeCompare(String(b.t || '')));
+
+  let msgAdded = 0;
+  if (fresh.length) {
+    const body = fresh.map(m => `- ${JSON.stringify(m)}`).join('\n');
+    const want = logNoteTitle(fresh);
+    const vols = listLogVolumes();
+    const prefix = `${dayKey()}${sidTag()} `;
+    const vol = vols.find(v => v.title === want) || vols.find(v => String(v.title || '').startsWith(prefix));
+    if (!vol) {
+      ima('openapi/note/v1/import_doc', { content_format: 1, content: `# ${want}\n\n${body}\n` });
+    } else {
+      ima('openapi/note/v1/append_doc', { note_id: vol.note_id, content_format: 1, content: `\n${body}\n` });
+    }
+    msgAdded = fresh.length;
+  }
+
+  return {
+    ok: true,
+    target: 'ima',
+    memories_in: inMem.length, memories_added: memAdded,
+    messages_in: inMsgs.length, messages_added: msgAdded,
+  };
+}
+
 const CMD = {
+  dumpall: cmdDumpAll,
+  mergeshared: cmdMergeShared,
+  loadall: cmdLoadAll,
+  cfgpush: cmdCfgPush,
+  cfgpull: cmdCfgPull,
   status: cmdStatus,
   sid: cmdSid,
   read: cmdRead,

@@ -30,7 +30,7 @@ const SCHEMA = [
     label: '存储后端',
     text: { ima: 'IMA 云端', local: '本地离线' },
     desc: { ima: '需要 IMA 凭证', local: '存 .xs_local/，免账号' },
-    hint: '记忆存哪里。没有凭证时 ima 会自动降级 local。',
+    hint: '记忆存哪里。切换后会把全部记忆与聊天记录整份搬到新位置，以前的对话不会丢。没有凭证时 ima 自动降级 local。',
     group: 'storage',
   },
   {
@@ -40,7 +40,7 @@ const SCHEMA = [
     label: '对话作用域',
     text: { session: '单对话', shared: '多对话' },
     desc: { session: '每会话各一卷', shared: '共用一卷，换端续聊' },
-    hint: '多对话＝不同会话共用同一份记忆。',
+    hint: '多对话＝不同会话共用同一份记忆。从单对话切过来时，旧会话的记忆与记录会自动并进共享卷。',
     group: 'storage',
   },
   {
@@ -62,6 +62,43 @@ const SCHEMA = [
     text: { month: '一个月一篇', week: '一周一篇', day: '一天一篇' },
     desc: { month: '篇数少，好维护', week: '折中', day: '篇数多，难清理' },
     hint: '分得越细笔记越多，IMA 删不干净，建议 month。',
+    group: 'behavior',
+  },
+  {
+    key: 'theme',
+    values: ['wx', 'aiyu'],
+    default: 'wx',
+    label: '界面风格',
+    sub: '换皮不换内容',
+    /* 显示名用「无机化合物」（用户 2026-12-05 定）；内部取值仍叫 aiyu，
+       不动 values 是为了不推翻已存档的 X3 编码与 theme-aiyu.css 文件名。 */
+    text: { wx: '微信', aiyu: '无机化合物' },
+    desc: { wx: '深色、绿色发出气泡（默认）', aiyu: 'Material 3 暗色、粉色气泡、大圆角' },
+    hint: '只改页面皮肤，聊天记录与记忆不动；下一轮渲染即生效。',
+    group: 'appearance',
+  },
+
+  /* ---------- 更新检查 ---------- */
+  {
+    key: 'update_check',
+    values: ['off', 'daily', 'weekly'],
+    default: 'daily',
+    label: '检查更新',
+    sub: '去 GitHub 看有没有新版',
+    text: { off: '不检查', daily: '每天一次', weekly: '每周一次' },
+    desc: { off: '永不自查', daily: '打开对话时最多查一次', weekly: '一周查一次，省流量' },
+    hint: '查 YCW2012/shen-lingo 的 release tag。只在每轮开头查一次，查到新版会在页面里显示一条提示；查不到就静默，不打扰聊天。',
+    group: 'behavior',
+  },
+  {
+    key: 'update_channel',
+    values: ['release', 'tags'],
+    default: 'release',
+    label: '检查来源',
+    sub: '查哪个版本号',
+    text: { release: '正式发布', tags: '全部标签' },
+    desc: { release: '只看 GitHub Release（推荐）', tags: '连 tag 一起看，更早发现' },
+    hint: 'GitHub Release 是正式发版；Tags 可能包含预发布。没网或限流时自动跳过，不影响对话。',
     group: 'behavior',
   },
 

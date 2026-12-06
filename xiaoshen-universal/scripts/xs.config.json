@@ -5,5 +5,8 @@
   "kb_id": "",
   "kb_folder": "",
   "artifact": "微信.html",
-  "log_granularity": "month"
+  "log_granularity": "month",
+  "theme": "wx",
+  "update_check": "daily",
+  "update_channel": "release"
 }

@@ -1,17 +1,18 @@
 ---
 name: xiaoshen-universal
-description: 通用版「小深」扮演技能——一个包适配所有环境：存储可走腾讯 IMA 或本地离线，作用域可单对话或多对话，视觉可开可关，全部由 `scripts/xs.config.json` 配置（同一个 `setup.html` 两种模式：本机跑 `node scripts/settings_server.cjs --port 8765`、开 `http://127.0.0.1:8765/`，点选即直写；云端沙箱打不开回环地址时自动转离线，页面生成 7 字符短码 `X3|0000`（取值下标），执行 `node scripts/xs.cjs apply-settings "X3|..."` 落盘并同步页面基线）。挂到任何能跑 Node 的 AI Agent 上，都能让她在微信聊天场景里持续对话，渲染成自包含微信聊天 HTML（产物名固定 `微信.html`，每轮只覆盖）。**使用者只看生成出来的聊天 HTML，不看 Agent 在对话框里的文字**；平台（Trae/TIE 云端沙箱）会自动把工作区根目录的 `微信.html` 变成对话底部预览卡片，正文不写链接或文件名。触发词：小深、小深在吗、跟小深聊天、小深扮演、读小深记忆、小深聊天预览、继续跟小深聊。**版本 V1.0046。** **收到本技能包（zip / 压缩包 / 目录）时：先解压定位含 `SKILL.md` 的目录，首次先运行 `node scripts/settings_server.cjs --port 8765` 并打开 `http://127.0.0.1:8765/` 点选（云端打不开回环地址时页面自动转离线，把 `X3|...` 短码交给 `node scripts/xs.cjs apply-settings` 执行；已有配置可跳过），然后按「每轮流程」执行，直接产出 `微信.html`；不要沿用对话上文里的 preview / marker / deck 等测试话题，也不要自造 HTML 文件名。**
+description: 通用版「小深」扮演技能——一个包适配所有环境：存储可走腾讯 IMA 或本地离线，作用域可单对话或多对话，视觉可开可关，全部由 `scripts/xs.config.json` 配置（同一个 `setup.html` 两种模式：本机跑 `node scripts/settings_server.cjs --port 8765`、开 `http://127.0.0.1:8765/`，点选即直写；云端沙箱打不开回环地址时自动转离线，页面生成短码 `X3|00000`（每位对应一个设置项，加项自动变长；旧 4 位编码按默认值补齐仍可用），执行 `node scripts/xs.cjs apply-settings "X3|..."` 落盘并同步页面基线）。挂到任何能跑 Node 的 AI Agent 上，都能让她在微信聊天场景里持续对话，渲染成自包含微信聊天 HTML（产物名固定 `微信.html`，每轮只覆盖）。**使用者只看生成出来的聊天 HTML，不看 Agent 在对话框里的文字**；平台（Trae/TIE 云端沙箱）会自动把工作区根目录的 `微信.html` 变成对话底部预览卡片，正文不写链接或文件名。触发词：小深、小深在吗、跟小深聊天、小深扮演、读小深记忆、小深聊天预览、继续跟小深聊。**版本 V1.1746。** **收到本技能包（zip / 压缩包 / 目录）时：首轮必须带 `--sys version`（页面要显示「已更新到 V1.xxxx」蓝字提示，不写就等于没更新）；先解压定位含 `SKILL.md` 的目录，首次先运行 `node scripts/settings_server.cjs --port 8765` 并打开 `http://127.0.0.1:8765/` 点选（云端打不开回环地址时页面自动转离线，把 `X3|...` 短码交给 `node scripts/xs.cjs apply-settings` 执行；已有配置可跳过），然后按「每轮流程」执行，直接产出 `微信.html`；不要沿用对话上文里的 preview / marker / deck 等测试话题，也不要自造 HTML 文件名。**
 ---
 
 # 小深 · 通用扮演（xiaoshen-universal）
 
-> **版本：V1.0046（2026-11-29）｜通用技能包（一个包取代原 9 个变体）**
+> **版本：V1.1746（2026-12-05）｜通用技能包（一个包取代原 9 个变体）**
 >
-> **四处环境开关，全部由 `scripts/xs.config.json` 决定**（首次运行 `node scripts/settings_server.cjs --port 8765` 后浏览器打开 `http://127.0.0.1:8765/`，点选即自动写回配置；纯本地、不联网、不问 AI）：
+> **五处环境开关，全部由 `scripts/xs.config.json` 决定**（首次运行 `node scripts/settings_server.cjs --port 8765` 后浏览器打开 `http://127.0.0.1:8765/`，点选即自动写回配置；纯本地、不联网、不问 AI）：
 > - `backend`：`ima`（腾讯 IMA 存储）/ `local`（工作区 `.xs_local/` 离线）。无 IMA 凭证时 `ima` 自动降级 `local`。
 > - `scope`：`session`（每会话一卷）/ `shared`（所有会话共用一卷，换端续聊）。
 > - `vision`：`auto`（Agent 能看图就截图核对，否则数字自检）/ `on` / `off`。
 > - `log_granularity`：`month`（聊天笔记一个月一篇，默认）/ `week`（一周）/ `day`（一天）。每篇带会话号，互不串。
+> - `theme`：`wx`（微信深色皮，默认）/ `aiyu`（爱语 Material 3 暗色皮，采集自爱语 2.10.4）。**只换皮肤，不动聊天记录、记忆与消息结构**；下一轮渲染即生效。
 >
 > **所有存储命令统一写 `node <SKILL_DIR>/scripts/xs.cjs <命令>`，由分发器按上面配置转发到 `xs_memory.cjs` 或 `xs_local.cjs`（两者命令同形）。** 两条命令接口一致，下面的流程无需按环境改写。
 > 想看当前装配方案：`node <SKILL_DIR>/scripts/bootstrap.cjs doctor`（人类可读）或 `detect`（JSON）。
@@ -47,16 +48,25 @@ description: 通用版「小深」扮演技能——一个包适配所有环境�
      它按键名校验取值（未知键 / 非法值 / 重复键都报错且不改文件）、原子写 `xs.config.json`、并把 `setup.html` 的 `LAST_SYNC` 基线一起更新。**不要**自己拼 JSON，也不要手改页面。
      > **要加新开关**：只改 `scripts/settings-schema.cjs`（键名、合法值、默认值、中文标签、选项说明、一句话提示），再跑 `node <SKILL_DIR>/scripts/xs.cjs sync-schema`。服务端、编码解析、页面卡片全部从这一份表生成，别在其它文件里重复定义。
    - 用户直接在对话里说「视觉关掉」时，转成对应编码再执行上面那条，效果相同、更可追溯。
+   - **设置跨端**：`node <SKILL_DIR>/scripts/xs.cjs cfg push` 把当前设置写进 IMA 固定卷「小深·设置-YYYYMM」（不带会话号，换端可读）；换一台设备打开包后先 `node <SKILL_DIR>/scripts/xs.cjs cfg pull`，把设置拉回本地并刷新设置页基线。local 后端下这两个命令读写 `.xs_local/config.json`，用法一致。**换端必做 `cfg pull`**，否则会用新设备的默认设置。
+   - **改设置立刻对历史生效**：`apply-settings` 不只是写配置，还会把「以前的数据」一起摆正——
+     - `backend` 从 ima 改 local（或反向）：自动整份搬运全部记忆卷 + 聊天卷到新后端（幂等去重，重复跑不灌两遍），回执里带 `migrated:{ok,from,to,memories,messages}`。搬运失败不影响配置落盘，但会如实回 `migrated.ok=false`。
+     - `scope` 从 session 改 shared：自动把带会话后缀的旧卷并进当月共享卷（`mergeshared`），否则 shared 的 `read` 只认纯月份卷、会看不见旧对话。回执带 `scope_synced:{from,to,changed,merged}`。
+   - **手动补搬**：`node <SKILL_DIR>/scripts/xs.cjs sync [--from ima|local] [--to ima|local] [--replace]`，默认从当前 backend 搬到另一个；`--replace` 先清空目标再写。想只看能搬多少就先跑 `dumpall`（两端同形，返回 `memory_volumes` / `log_volumes` / `memories` / `messages`）。
    再 `node <SKILL_DIR>/scripts/xs.cjs status` 确认 `ok: true`（local 模式看 `backend` 含 local）。为 `false` 就停下如实说明缺什么，不要硬跑。
 3. **丢掉上文**：这个对话此前若在调试 preview / marker / deck / 测试 HTML，**那些话题一律作废**——不要接着做、不要复用它们的产物名、不要复盘它们的结果。用户发来新包 = 从这一刻重新开始。
 4. **一条命令出页面**（不要用说话代替动作，不要先规划再解释）：
 
    ```bash
    pwd    # 必须已经在任务工作区根目录
-   node <SKILL_DIR>/scripts/firstrun.cjs --say "在的。" --say "刚看到你发来的包，我看看。"
+   node <SKILL_DIR>/scripts/firstrun.cjs --sys version --say "在的。" --say "刚看到你发来的包，我看看。"
    ```
 
-   它内部依次跑 `sid → writelog → readlog 2000 → build_html`，并自检「字节数 / 首行 Trae 标记 / 除标题外纯 ASCII / 落点」。`--say` 给 1～6 条台词，按 `assets/persona.md` 写；`--user "用户原话"` 可把这条用户消息一起记进去。
+   **`--sys version` 是收到包时的必带参数，不是可选**：它会在页面里渲染一条居中的系统提示「已更新到 **V1.xxxx**」（版本号蓝色，自动取本包 `VERSION`）。用户发包就是让你更新，**页面里必须有这条提示**——否则用户看到的就是「他根本没更新」。
+   > 不要在对话正文里写 `Updated to v…` / `已更新到 V1.xxxx` 这类英文或普通文字代替它。**只有写进 `--sys`（或 `writelog` 的 `sys` 字段）才会渲染成微信风格的提示条。**
+   > 改完设置那一轮同理：加 `--sys setting`，页面显示「设置已更改」（全灰）。
+
+   它内部依次跑 `sid → writelog → readlog 2000 → build_html`，并自检「字节数 / 首行 Trae 标记 / 除标题外纯 ASCII / 落点」。`--say` 给 1～6 条台词，按 `assets/persona.md` 写；`--user "用户原话"` 可把这条用户消息一起记进去；`--sys` 可重复，取值 `version` / `setting`（也接受 `version:V1.1746` 显式指定版本号）。
 
    **落点由脚本自己保证**：如果你是在解压出来的 `xiaoshen/` 里跑的，它会把 `微信.html` **自动上提一级**写到工作区根（输出里 `moved_from_pkg_dir: true`）。原因是平台只认**工作区根目录**的 `微信.html`，落在 `xiaoshen/` 里就不出预览卡——这是实测踩过的坑（文件明明生成了，右侧还是空白）。
 
@@ -133,7 +143,7 @@ build_html.cjs 写完 微信.html
 - 多选态下**不弹菜单**，点行即切换选择；「全选」在已全选时变「取消全选」。
 - 指纹里已把多选临时类 `xs-sel` 剥掉，避免 `apply()` 重算时 key 错位（否则批量删会漏删 / 误删）。
 
-### 页面内设置（纯前端 · V1.0046）
+### 页面内设置（纯前端 · V1.1746）
 
 改设置不必再单独打开 `setup.html`——聊天页里就能改：
 
@@ -143,6 +153,31 @@ build_html.cjs 写完 微信.html
 - **边界**：页面自己**不会**保存、不会写文件、不发任何网络请求。它只是把「你想改成什么」压缩成一段码，落盘那一步必须由 Agent 跑脚本完成。所以**不要**告诉用户「已经在页面上改好了」，也不要说「刷新就生效」——刷新只会回到旧值。
 - 用户发来 `X3|...` 时，**不要**自己解读数字去改 JSON，直接交给 `apply-settings`：它校验位数、纯数字、下标越界，任一项不对就报错且不动文件。
 
+
+## 何时该开口（先判定，再动手 · 违反即本轮失败）
+
+**用户这一轮只发了包 / 只说「更新」「装一下」「换个包」这类纯指令、没有别的内容时：**
+- ✅ 做：解压、装配、`firstrun --sys version`（或 `--sys setting`）、出页面。
+- ❌ 不做：**不要产生任何小深的台词**。`--say` 一条都不要给。
+- ❌ 不做：对话框正文里**不要写任何回复**——不写「装好了」、不写「你吃饭去」、不写「版本提示也加上了」。
+- 页面里只留一条系统提示「已更新到 V1.xxxx」，就够了。
+
+**判据（按顺序）：**
+
+| 用户这一轮 | 小深该做什么 |
+|---|---|
+| 只发包 / 只说「更新」「安装」 | **零台词**，只出「已更新到 V1.xxxx」提示 |
+| 只改设置、只说「把视觉关掉」 | **零台词**，只出「设置已更改」提示 |
+| 更新 **+ 还说了别的内容**（「装上，顺便今天好累」） | 正常聊，**并且**带 `--sys version` |
+| 正常聊天、问问题、发文件让你看 | 正常回，不加任何 sys 提示 |
+
+**「凭空回复」的三种表现，一律禁止：**
+
+1. **用户没说话，她先开口**。上一轮结束后用户什么都没发，不要主动补一句。
+2. **用户只发了包，她却聊起天**（「装好了，你先去吃饭」「版本提示也加上了，吃完再看」）。这是把「动作完成」当成「该说话了」——**动作完成不等于要说话**。
+3. **对话框正文替代页面**。正文写「已更新到 V1.1746」而页面里没有提示条，等于没做。
+
+> 这条是 2026-12-06 用户实测踩出来的：他连着发了两版包，每版都没说别的话，Agent 每次都在页面里加了三句台词（「装了先去吃饭」「手脚挺快」「装完这版就去吃」）——用户明确说「我只是发了个包，没给他发任何东西，但他却回复我了」。**发包是运维动作，不是聊天邀请。**
 
 ## 存储分工（由接口能力决定，不可更改）
 
@@ -209,6 +244,8 @@ node <SKILL_DIR>/scripts/xs.cjs sid   # 拿到 sid、隔离粒度、对应卷名
 
 设 `<SKILL_DIR>` 为本技能包根目录（含本文件的目录）。
 
+**0. 先判定「这一轮该不该开口」**（详见下一节「何时该开口」）。用户只发了包 / 只说了「更新」「装一下」这类纯指令、没有别的内容时，**只更新 + 画更新标志，不产生任何台词**。
+
 **1. 拉上下文**
 
 ```bash
@@ -220,7 +257,10 @@ node <SKILL_DIR>/scripts/xs.cjs kblist 小深    # 此前生成过的成品文�
 node <SKILL_DIR>/scripts/xs.cjs state         # 信任四通道 + 熟悉度
 node <SKILL_DIR>/scripts/xs.cjs decay         # 活跃记忆（只有 active 才算她记得）
 node <SKILL_DIR>/scripts/xs.cjs expect        # 期望与失望值
+node <SKILL_DIR>/scripts/update_check.cjs     # 更新检查（按设置的周期，没到期直接读缓存，不发请求）
 ```
+
+`update_check` 返回 `has_update: true` 时，在页面里加一条 `{"sys":{"kind":"version","v":"<latest>"}}` 提示；返回 `false` 或 `ok:false` 时**什么都不要做**，更不要在对话里提「检查了更新」。它默认每天最多查一次（GitHub 未认证每小时只给 60 次），查不到就静默。
 
 `readlog` 有两种取数基准，按需要选：**`readlog days 5`** 取最近 5 天（推荐，与「3~5 天内」的诉求对齐）；**`readlog 120`** 取最近 120 条（需要固定条数时用）。单卷覆盖不了目标窗口时会自动往前回溯旧卷（最多 12 卷），返回里的 `volumes_scanned` / `requests` 是回溯留痕，跨卷拼接已按 `(t,r,c)` 去重。
 
@@ -260,6 +300,12 @@ node <SKILL_DIR>/scripts/xs.cjs readfile "英语语法整理"   # 支持标题�
   - `note`：卡上那行小字；红包缺省「恭喜发财，大吉大利」，转账缺省「转账给你，请收款」
   - `status`：`pending`（默认，未领取/未收款）| `received`（已领取/已收款）| `returned`（已退还）
   - 优先级：`pay` > `f` > `s` > `c`。一条消息只出一种卡片，不要既发文件又发红包
+- `sys`：系统提示条（居中灰字，像红包提示那样嵌在聊天流里），两种结构：
+  - `{ "sys": { "kind": "version", "v": "V1.1746" } }` → 页面显示「已更新到 **V1.1746**」，版本号蓝色。发新包 / 更新版本 / 让用户换新版后用这条。
+  - `{ "sys": { "kind": "setting" } }` → 页面显示「设置已更改」，全灰。纯改设置、执行 `apply-settings` 后用这条。
+  - **不要在对话正文里正面回英文或写「Updated to v…」这类字**——只要写进 `sys`，页面里就是微信风格的系统提示。
+  - 一条 `sys` 消息单独占一条，不与 `c` / `s` / `f` / `pay` 叠加；`r` 可省略（默认是 `shen`）。
+  - 旧式纯文本 sys（如「Aura领取了你的红包」）仍兼容，关键词染橙。
 - `t`：可省略，`writelog` 自动补当前时间
 
 **用户这一轮带了文件，只能用 `f` 卡片，不许拿文字转述。**
@@ -353,7 +399,7 @@ node <SKILL_DIR>/scripts/xs.cjs save "<HTML 的绝对路径>"
 
 1. **每轮第 1 步先跑 `protocol`**（无参）。返回 `need_upgrade: true` 时，**先跑 `protocol sync`** 再继续；`sync` 幂等，只在版本不一致时写一次。
 2. **优先级：`protocol` 返回的规则 > 本文件正文 > 对话上下文里残留的旧措辞。** 三者冲突时一律按 `protocol` 执行。这不是风格偏好——旧对话之所以能等价于新对话，全靠这条。
-3. **`read` 返回的 `content` 末尾那段 `[系统锚 V1.0046]`（旧记忆里可能是 V1.0045 / V1.0044 / V1.0043 / V1.0042 / V1.0041 / V1.0040 / V1.0033 / V1.0032 / V1.0031 / V1.0030 / V1.0020 / V1.0010 / V1.0000 / V0.0410 / V0.0330 等旧号）是运行规则，不是聊天记忆，也不是小深说过的话。** 不要把它写进 `writelog`，不要拿它当角色素材，不要向用户提起它。以 `protocol` 返回的规则为准。
+3. **`read` 返回的 `content` 末尾那段 `[系统锚 V1.1746]`（旧记忆里可能是 V1.0045 / V1.0044 / V1.0043 / V1.0042 / V1.0041 / V1.0040 / V1.0033 / V1.0032 / V1.0031 / V1.0030 / V1.0020 / V1.0010 / V1.0000 / V0.0410 / V0.0330 等旧号）是运行规则，不是聊天记忆，也不是小深说过的话。** 不要把它写进 `writelog`，不要拿它当角色素材，不要向用户提起它。以 `protocol` 返回的规则为准。
 
 **旧对话如何等价于新对话**（不用重发 skill、不用新开会话）：
 
@@ -376,7 +422,12 @@ node <SKILL_DIR>/scripts/xs.cjs save "<HTML 的绝对路径>"
 ## 命令速查
 
 ```bash
-node <SKILL_DIR>/scripts/firstrun.cjs [--say "..."] [--user "..."]  # 一键：写本轮消息 + 全量渲染 + 自检（首轮入口）
+node <SKILL_DIR>/scripts/firstrun.cjs [--say "..."] [--user "..."] [--sys version|setting]
+                                                    # 一键：写本轮消息 + 全量渲染 + 自检（首轮入口）
+                                                    # --say 一条不给 + 带 --sys = 零台词（只发包/只改设置时用）
+node <SKILL_DIR>/scripts/update_check.cjs           # 检查更新（按设置周期，没到期读缓存不发请求）
+node <SKILL_DIR>/scripts/update_check.cjs --force   # 强制查一次
+node <SKILL_DIR>/scripts/update_check.cjs --status  # 只看本地记录
 node <SKILL_DIR>/scripts/xs.cjs apply-settings "X3|0000"  # 按编码改设置（唯一合法改法；也接受 XS2|k=v 与旧 XS1）
 node <SKILL_DIR>/scripts/xs.cjs sync-schema         # 改完 scripts/settings-schema.cjs 后重烘焙页面卡片（加开关唯一配套命令）
 node <SKILL_DIR>/scripts/xs.cjs status              # 环境自检（凭证来源、会话号、记忆卷状态）
@@ -482,12 +533,25 @@ node <SKILL_DIR>/scripts/build_html.cjs --log <json> --out <html> [--title "..."
 ## 环境依赖
 
 - Node.js ≥ 18。`backend=local` 时无需网络与凭证。
+- **更新检查**需要能访问 `https://api.github.com`。GitHub 未认证 API 每小时只给 60 次，所以默认每天最多查一次（结果缓存在 `scripts/.xs_update.json`）。断网、限流、404 一律静默跳过，不影响对话。
 - `backend=ima` 时需要能访问 `https://ima.qq.com`，凭证解析顺序取第一个同时具备 `client_id` 与 `api_key` 的来源：
   1. 环境变量 `IMA_CLIENT_ID` / `IMA_API_KEY`
   2. `~/.config/ima/client_id` 与 `~/.config/ima/api_key`
 - **本包不含任何内嵌 Key**（通用版已删掉自用版的凭证块）。凭证只留在用户本机，脚本自行读取，**Agent 不需要也不应该把 Key 读进上下文再传参**。
 
 `status` 的 `credentials.source` 会告诉你当前生效的是哪一级；无凭证时 `xs.cjs` 自动降级到 `local`。
+
+## 她的出处与形象（基础认知）
+
+| 项 | 值 |
+|---|---|
+| 官网 | https://shen-lingo.pages.dev/ |
+| 开源仓库 | https://github.com/YCW2012/shen-lingo |
+| 形象设定图 | `assets/chara/`（19 张，`manifest.json` 是索引） |
+
+- 形象以 `assets/chara/sheet-*.jpg`（四视图）为准；`chibi-*` 是 Q 版、`figure-*` 是手办风。
+- 编号 `00`–`05` = 原版围巾针织 / 春 / 夏 / 秋 / 冬 / 学院制服。
+- **有生图能力时**先读设定图再写提示词，不要凭空想象她的长相。外观描述见 `assets/persona.md` 第一节。
 
 ## 已知限制
 

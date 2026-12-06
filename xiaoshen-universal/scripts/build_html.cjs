@@ -30,6 +30,18 @@ const STICKER_B64 = path.join(SKILL_DIR, 'assets', 'stickers.b64.json');
 const TEMPLATE = path.join(SKILL_DIR, 'assets', 'chat-template.html');
 const SETTINGS_SCHEMA = require('./settings-schema.cjs');
 
+/* 主题覆盖层：模板只有一份，换皮靠把 theme-*.css 注入 __THEME__ 占位符。
+ * 不存在/不可读时降级为空串（微信默认皮），绝不因主题文件缺失让整页生成失败。 */
+function themeCss(theme) {
+  if (!theme || theme === 'wx') return '';
+  try {
+    return fs.readFileSync(path.join(SKILL_DIR, 'assets', 'theme-' + theme + '.css'), 'utf8');
+  } catch (e) {
+    console.error('主题文件缺失，降级为微信默认皮：theme-' + theme + '.css');
+    return '';
+  }
+}
+
 /* 情绪 → 表情描述词优先级表；运行时按实际存在的表情过滤 */
 const EMOTION_STICKER = {
   '害羞': ['害羞', '偷瞄', '微笑', '乖巧'],
@@ -260,9 +272,20 @@ function payCard(m) {
     `</span></div><div class="pay-src">\u5fae\u4fe1\u7ea2\u5305</div></div>`;
 }
 
-// 系统提示条（她领取/被领取之类）：把「红包」「转账」两词染成微信橙
+/* 系统提示条：
+ * · 新版结构 sys = {kind:'version',v:'V1.0856'} → 「已更新到 <蓝字版本号>」
+ * · 新版结构 sys = {kind:'setting'}            → 「设置已更改」全灰
+ * · 旧式纯文本 sys = 'xxx领取了你的红包'        → 关键词仍染微信橙（兼容历史记录）
+ */
 function sysNote(m) {
-  const raw = String(m.sys || m.c || '');
+  const s = m.sys;
+  if (s && typeof s === 'object') {
+    if (s.kind === 'setting') return '\u8bbe\u7f6e\u5df2\u66f4\u6539'; // 设置已更改
+    const v = String(s.v || '').trim();
+    if (v) return `\u5df2\u66f4\u65b0\u5230 <em class="ver">${esc(v)}</em>`; // 已更新到 V...
+    return '';
+  }
+  const raw = String(s || m.c || '');
   return esc(raw).replace(/(红包|转账)/g, '<em>$1</em>');
 }
 
@@ -418,6 +441,32 @@ function readConfigFile() {
   } catch (e) { return {}; }
 }
 
+/* 页内设置面板每项的示意：跟着当前取值变，和 setup.html 同一套说法 */
+const PANEL_DEMO = {
+  backend: {
+    ima: '<span class="xsnd dim">聊天记录</span><span class="xsar">→</span><span class="xsnd">记忆</span><span class="xsar">→</span><span class="xsnd hi">☁ IMA 知识库</span><span class="xslb">切过去把全部数据搬来</span>',
+    local: '<span class="xsnd dim">聊天记录</span><span class="xsar">→</span><span class="xsnd">记忆</span><span class="xsar">→</span><span class="xsnd hi">▤ 本机 .xs_local/</span><span class="xslb">切过去把全部数据搬来</span>',
+  },
+  scope: {
+    session: '<div class="xsln"><span class="xsnd">会话 A</span><span class="xsar">→</span><span class="xsnd hi">卷 A</span></div><div class="xsln"><span class="xsnd">会话 B</span><span class="xsar">→</span><span class="xsnd hi">卷 B</span></div>',
+    shared: '<div class="xsln"><span class="xsnd dim">会话 A</span><span class="xsnd dim">会话 B</span></div><div class="xsln"><span class="xsar">↓</span><span class="xslb">自动并卷</span></div><div class="xsln"><span class="xsnd hi">共用同一卷</span></div>',
+  },
+  vision: {
+    auto: '<span class="xsnd dash">有截图就截</span><span class="xsar">→</span><span class="xsnd hi">逐帧核对</span>',
+    on: '<span class="xsnd">先截图</span><span class="xsar">→</span><span class="xsnd hi">逐帧核对</span>',
+    off: '<span class="xsnd dash">不截图</span><span class="xsar">→</span><span class="xsnd hi">只读数值与文字</span>',
+  },
+  log_granularity: {
+    month: '<span class="xsbars"><i></i></span><span class="xslb">1 篇 / 月</span>',
+    week: '<span class="xsbars"><i></i><i></i><i></i><i></i></span><span class="xslb">1 篇 / 周</span>',
+    day: '<span class="xsbars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="xslb">1 篇 / 天</span>',
+  },
+  theme: {
+    wx: '<div class="xsmini wx"><div class="xm"><span class="xb">今天过得怎么样？</span></div><div class="xm me"><span class="xb">还行，刚换了新皮肤。</span></div></div>',
+    aiyu: '<div class="xsmini aiyu"><div class="xm"><span class="xb">今天过得怎么样？</span></div><div class="xm me"><span class="xb">还行，刚换了新皮肤。</span></div></div>',
+  },
+};
+
 function settingsPanel() {
   const cfg = readConfigFile();
   const order = SETTINGS_SCHEMA.ORDER;
@@ -429,12 +478,31 @@ function settingsPanel() {
   let cards = '';
   order.forEach(k => {
     const s = SETTINGS_SCHEMA.SCHEMA.find(x => x.key === k);
+    const cv = cur[order.indexOf(k)];
     const opts = s.values.map(v =>
-      '<button type="button" class="xsopt' + (v === cur[order.indexOf(k)] ? ' on' : '') +
+      '<button type="button" class="xsopt' + (v === cv ? ' on' : '') +
       '" data-k="' + esc(k) + '" data-v="' + esc(v) + '"><b>' + esc(s.text[v] || v) +
       '</b><span>' + esc((s.desc && s.desc[v]) || '') + '</span></button>'
     ).join('');
-    cards += '<div class="xsgrp"><h3>' + esc(s.label) + '</h3><div class="xsrow">' + opts + '</div></div>';
+
+    const dm = PANEL_DEMO[k];
+    let demo = '';
+    if (dm) {
+      const panes = s.values.map(v => {
+        const h = dm[v];
+        if (!h) return '';
+        const vert = h.indexOf('class="xsln"') >= 0 ? ' vert' : '';
+        return '<div class="xsdp' + vert + '" data-pane="' + esc(v) + '">' + h + '</div>';
+      }).join('');
+      if (panes) demo = '<div class="xsdemo">' + panes + '</div>';
+    }
+
+    cards += '<div class="xsgrp" data-k="' + esc(k) + '">' +
+      '<h3>' + esc(s.label) + (s.sub ? '<em>' + esc(s.sub) + '</em>' : '') + '</h3>' +
+      '<div class="xsrow' + (s.values.length === 3 ? ' n3' : '') + '">' + opts + '</div>' +
+      demo +
+      (s.hint ? '<p class="xs-tip">' + esc(s.hint) + '</p>' : '') +
+      '</div>';
   });
 
   const roList = SETTINGS_SCHEMA.READONLY.map(k => {
@@ -445,20 +513,25 @@ function settingsPanel() {
     return '<div class="xsro"><b>' + esc(s.label) + '</b><span>' + esc(v) + '</span></div>';
   }).join('');
 
-  return '<div class="xs-set" id="xsSet" hidden data-order="' + esc(order.join(',')) +
-    '" data-values="' + esc(order.map(k => SETTINGS_SCHEMA.KEYS[k].join('|')).join(',')) +
-    '" data-cur="' + esc(cur.join(',')) + '">' +
+  return '<div class="xs-set" id="xsSet" hidden' +
+    ' data-order="' + esc(order.join(',')) + '"' +
+    ' data-values="' + esc(order.map(k => SETTINGS_SCHEMA.KEYS[k].join('|')).join(',')) + '"' +
+    ' data-cur="' + esc(cur.join(',')) + '"' +
+    ' data-t-save="待保存" data-t-clean="无改动" data-t-done="已复制" data-t-fail="手动复制"' +
+    ' data-m-ok="已经把编码复制到剪贴板里了，粘贴给 AI"' +
+    ' data-m-fail="浏览器没让自动复制，长按上面这串编码手动复制，发给 AI">' +
     '<div class="xs-set-box">' +
-      '<div class="xs-set-hd"><b>设置</b><button type="button" class="xs-x" id="xsSetClose" data-label="关闭">关闭</button></div>' +
+      '<div class="xs-set-hd"><div><b>设置</b><span class="xs-set-sub">改完点右下角「待保存」复制编码，粘贴给小深</span></div></div>' +
       '<div class="xs-set-body">' + cards +
-        (roList ? '<div class="xsgrp"><h3>只读</h3>' + roList + '</div>' : '') +
+        (roList ? '<div class="xsgrp"><h3>只读</h3><div class="xsro-wrap">' + roList + '</div>' +
+          '<p class="xs-tip">看得见，改不了。</p></div>' : '') +
       '</div>' +
-      '<div class="xs-set-ft">' +
-        '<div class="xs-set-code" id="xsSetCode">—</div>' +
-        '<button type="button" class="xs-copy" id="xsSetCopy" data-label="复制编码" data-done="已复制" data-fail="已选中，按 Ctrl+C">复制编码</button>' +
-      '</div>' +
-      '<p class="xs-set-tip">改完点复制，把编码粘给 AI；它会写进配置，下一轮这个页面就是新设置。</p>' +
-    '</div></div>';
+    '</div>' +
+    /* 关闭按钮与「待保存」并排在同一行，右对齐；叉号用 × 字符，不依赖图标字体 */
+    '<div class="xs-set-ft"><button type="button" class="xs-x" id="xsSetClose" aria-label="关闭">×</button>' +
+      '<button type="button" class="xs-save" id="xsSetSave">无改动</button></div>' +
+    '<div class="xs-set-toast" id="xsSetToast"></div>' +
+    '</div>';
 }
 
 // 统一剥掉 UTF-8 BOM：Windows 侧用 PowerShell 写出的 JSON 常带 BOM，JSON.parse 会直接抛错
@@ -489,12 +562,16 @@ const notice = truncated
   : '';
 const body = notice ? `${notice}\n\n${rows}` : rows;
 
+const theme = readConfigFile().theme || 'wx';
+const themeCssText = themeCss(theme);
+
 const html = tpl
   .replace(/__TITLE__/g, esc(title))
   .replace(/__ASSETS__/g, assets)
   .replace(/__MESSAGES__/g, body)
   .replace(/__SYSTEM_TAGS__/g, tags)
-  .replace(/__SETTINGS__/g, settingsPanel());
+  .replace(/__SETTINGS__/g, settingsPanel())
+  .replace(/__THEME__/g, themeCssText);
 
 // 交付前结构自检：占位符没替换干净、或 <main> 里没内容，都说明生成已经坏了，宁可不交付
 const leftover = html.match(/__[A-Z_]+__/g);
