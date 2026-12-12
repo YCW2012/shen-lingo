@@ -26,10 +26,18 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 /* ---------- 分类常量（改这里 = 改全项目目录名） ---------- */
+/* 完整分类表 —— 严格对齐 成品/ima号-知识库目录结构.drawio
+ * 之前只有 persona/memory/session 三类，这一版把朋友圈/回收站/产出/附件全补齐。
+ * 两端（IMA 知识库目录、本地 .xs_local 目录）共用同一张表。 */
 const CAT = {
-  persona: { dir: '人格配置', ima: '人格配置' },
-  memory: { dir: '记忆', ima: '记忆' },
-  session: { dir: '会话数据', ima: '会话数据' },
+  persona:  { dir: '人格配置', ima: '人格配置' },
+  memory:   { dir: '记忆', ima: '记忆' },
+  session:  { dir: '会话数据', ima: '会话数据' },
+  moments:  { dir: '朋友圈', ima: '朋友圈' },
+  recycle:  { dir: '回收站', ima: '回收站' },
+  ai:       { dir: 'AI 产出文件', ima: 'AI 产出文件' },
+  upload:   { dir: '上传文件/图片', ima: '上传文件/图片' },
+  talk:     { dir: '对话数据', ima: '对话数据' },
 };
 const DEFAULT_CONTACT = '默认联系人';
 const RECYCLE = '回收站';
@@ -83,13 +91,19 @@ function safeName(s) {
 }
 
 /* 本地相对目录：<联系人>/<分类>/<分卷层级...> */
-function localDir(root, { contact, cat, gran, date, recycled } = {}) {
+function localDir(root, { contact, cat, gran, date, recycled, momentId, talk, ai, upload } = {}) {
   const c = safeName(contact);
   const catDir = (CAT[cat] || CAT.session).dir;
   const parts = [root];
   if (recycled) parts.push(RECYCLE);
   parts.push(c, catDir);
-  if (cat === 'session') parts.push(...bucketParts(gran, date));
+  if (cat === 'session') {
+    parts.push(...bucketParts(gran, date));
+    if (talk) parts.push(CAT.talk.dir);
+  }
+  if (cat === 'moments' && momentId) parts.push(safeName(momentId));
+  if (ai) parts.push(CAT.ai.dir);
+  if (upload) parts.push(CAT.upload.dir);
   return path.join(...parts);
 }
 
@@ -155,6 +169,16 @@ function walk(root, maxDepth = 6) {
 
 module.exports = {
   CAT, DEFAULT_CONTACT, RECYCLE,
+  /* 新架构根：<知识库>/shen-lingo/<联系人>，两端共用 */
+  ARCH_ROOT: ['shen-lingo'],
+  archPath({ kb = '知识库 A', contact, cat, gran, date, recycled } = {}) {
+    const parts = [kb, ...this.ARCH_ROOT];
+    if (recycled) parts.push(CAT.recycle.dir);
+    if (contact) parts.push(contact);
+    if (cat) parts.push((CAT[cat] || CAT.session).dir);
+    if (cat === 'session' && date) parts.push(...bucketParts(gran, date));
+    return parts;
+  },
   bucketParts, bucketKey, isoWeek, safeName,
   localDir, localFile, ensureDir,
   imaTitle, parseImaTitle,

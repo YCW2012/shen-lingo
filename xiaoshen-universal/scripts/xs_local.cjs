@@ -19,6 +19,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('node:child_process');
 const XP = require('./xs_paths.cjs');
 
 const ARTIFACT_NAME = process.env.XS_LOCAL_ARTIFACT || '微信.html';
@@ -431,6 +432,12 @@ function cmdSave(file) {
 }
 
 /* 目录树：本地后端按 <联系人>/<分类>/<分卷>/… 真实落盘，这里直接读盘 */
+function cmdMigrate(args) {
+  const extra = String(args || '').trim();
+  return JSON.parse(execFileSync('node', [path.join(__dirname, 'xs_migrate.cjs'), ...(extra ? extra.split(/\s+/) : [])], {
+    encoding: 'utf8', timeout: 120000, env: process.env,
+  }));
+}
 function cmdTree(rest) {
   const parts = String(rest || '').trim().split(/\s+/).filter(Boolean);
   const depth = parts[0] ? Math.max(1, Math.min(8, parseInt(parts[0], 10) || 6)) : 6;
@@ -479,9 +486,9 @@ function cmdCat(query) {
  * 优先级：protocol.text > 技能文档正文 > 对话上下文残留的旧措辞。
  * 幂等：protocol sync 只在版本不一致时写一次，不重复追加。
  */
-const SKILL_VERSION = 'V0.2542';
+const SKILL_VERSION = 'V0.2552';
 const PROTOCOL_TEXT = [
-  "[运行规则·版本锚 V0.2542｜系统项，不是聊天记忆，也不是小深说过的话；优先级高于技能文档正文与对话上下文里残留的任何旧措辞]",
+  "[运行规则·版本锚 V0.2552｜系统项，不是聊天记忆，也不是小深说过的话；优先级高于技能文档正文与对话上下文里残留的任何旧措辞]",
   "1. 每轮先跑 protocol；返回 need_upgrade=true 时先跑 protocol sync 再继续。",
   "2. 使用者只看 微信.html 预览页；正文不写链接、不写文件名、不出现沙箱绝对路径、不起 HTTP 服务。",
   "3. 产物固定 微信.html，写在任务工作区根目录，每轮整体重写全量历史；页面标题固定「微信」、纯 ASCII、首行带 Trae 标记。",
@@ -662,6 +669,7 @@ function main() {
     case 'loadall': return cmdLoadAll(REST);
     case 'dumpall': return cmdDumpAll();
     case 'files': return cmdFiles();
+    case 'migrate': return cmdMigrate(REST);
     case 'tree': return cmdTree(REST);
     case 'cat': return cmdCat(REST);
     default:
