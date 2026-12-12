@@ -133,7 +133,7 @@ const matchVolume = (title, prefix) => {
 const matchLogNote = title => {
   const t = String(title || '');
   if (t.startsWith(LOG_PREFIX)) return true; // 旧式「小深·聊天记录-…」
-  // V0.2532+：周期键 + 空格 + 分类段 + 空格 + 摘要
+  // V0.2542+：周期键 + 空格 + 分类段 + 空格 + 摘要
   if (/^\d{4}(?:\d{2}|-W\d{2})?\s+\S/.test(t)) return true;
   // 旧格式：周期键 + 可选会话号 + 空格 + 标题
   return /^\d{4}(?:\d{2}|-W\d{2})?(?:-[A-Za-z0-9]+)?\s\S/.test(t);
@@ -310,6 +310,76 @@ function resolveFolderId(name = KB_FOLDER_NAME) {
   return hit ? hit.media_id : null;
 }
 
+/* ================= IMA 真目录树 =================
+ * 2026-12-12 实测：create_folder 可用，且支持 folder_id 嵌套建子夹；
+ * 同名重复建返回 220001「已存在同名知识」→ 视为幂等，回退到列目录找 id。
+ * 缓存落 .xs_folders.json（路径 → folder_id），避免每轮几十次网络请求。
+ */
+const FOLDER_CACHE_FILE = path.join(__dirname, '..', '.xs_folders.json');
+let folderCache = null;
+function loadFolderCache() {
+  if (folderCache) return folderCache;
+  try { folderCache = JSON.parse(fs.readFileSync(FOLDER_CACHE_FILE, 'utf8')); } catch { folderCache = {}; }
+  return folderCache;
+}
+function saveFolderCache() {
+  try { fs.writeFileSync(FOLDER_CACHE_FILE, JSON.stringify(folderCache, null, 2), 'utf8'); } catch { /* 只读目录忽略 */ }
+}
+
+/* 列某个父文件夹下的直接子级（含子文件夹） */
+function listChildren(parentId) {
+  const out = [];
+  let cursor = '';
+  for (let i = 0; i < 10; i++) {
+    const d = ima('openapi/wiki/v1/get_knowledge_list', {
+      knowledge_base_id: KB_ID, ...(parentId ? { folder_id: parentId } : {}), cursor, limit: 50,
+    });
+    out.push(...(d.knowledge_list || []));
+    if (d.is_end || !d.next_cursor) break;
+    cursor = d.next_cursor;
+  }
+  return out;
+}
+
+/* 在 parentId 下找同名文件夹，找不到返回 null */
+function findChildFolder(parentId, name) {
+  const hit = listChildren(parentId).find(x => x.media_type === 99 && x.title === name);
+  return hit ? hit.media_id : null;
+}
+
+/* 逐级建路径：segs = ['会话-s3f2a1','人格配置']，返回最深一层 folder_id
+ * 任一级已存在就复用，不存在就建；建失败（同名冲突）再找一次。 */
+function ensureFolderPath(segs, quiet = true) {
+  const cache = loadFolderCache();
+  let parent = resolveFolderId(KB_FOLDER_NAME);
+  const trail = [];
+  for (const raw of segs) {
+    const name = String(raw);
+    trail.push(name);
+    const key = trail.join('/');
+    if (cache[key]) { parent = cache[key]; continue; }
+    // 先找
+    let id = findChildFolder(parent, name);
+    if (!id) {
+      try {
+        const d = ima('openapi/wiki/v1/create_folder', {
+          knowledge_base_id: KB_ID, name, ...(parent ? { folder_id: parent } : {}),
+        });
+        id = d && d.media_id ? d.media_id : null;
+      } catch (e) {
+        if (!quiet) throw e;
+      }
+      // 同名冲突或返回空 → 再找一遍
+      if (!id) id = findChildFolder(parent, name);
+    }
+    if (!id) return { ok: false, failed_at: key, folder_id: parent };
+    cache[key] = id;
+    parent = id;
+  }
+  saveFolderCache();
+  return { ok: true, folder_id: parent, path: trail.join('/') };
+}
+
 // 打印本次运行解析到的会话号与由此推出的卷名；产物名两个包都写死为 微信.html（每轮覆盖，不新建）
 function cmdSid() {
   return {
@@ -432,6 +502,38 @@ function cmdWrite(text) {
   return { created: false, title: vol.title, note_id: vol.note_id, entry };
 }
 
+
+/* IMA 侧目录树：从「小深」文件夹开始递归，输出缩进文本 */
+function cmdFolders(pathArg) {
+  const rootId = resolveFolderId(KB_FOLDER_NAME);
+  if (!rootId) throw new Error(`知识库中未找到「${KB_FOLDER_NAME}」文件夹`);
+  const lines = [`📁 ${KB_FOLDER_NAME}/`];
+  let dirCount = 0, fileCount = 0;
+  (function rec(folderId, depth) {
+    if (depth > 8) return;
+    const kids = listChildren(folderId);
+    // 文件夹在前，文件在后
+    kids.sort((a, b) => (a.media_type === 99) === (b.media_type === 99) ? 0 : (a.media_type === 99 ? -1 : 1));
+    for (const k of kids) {
+      const isDir = k.media_type === 99;
+      lines.push(`${'  '.repeat(depth)}${isDir ? '📁' : '📄'} ${k.title}${isDir ? '/' : ''}`);
+      if (isDir) { dirCount++; rec(k.media_id, depth + 1); } else { fileCount++; }
+    }
+  })(rootId, 1);
+  return {
+    ok: true, kb_id: KB_ID, root: KB_FOLDER_NAME,
+    folders: dirCount, files: fileCount,
+    tree: lines.join(String.fromCharCode(10)),
+  };
+}
+
+/* 按逻辑分类建目录：mkdir <联系人> <分类> [年] [月] */
+function cmdMkdir(args) {
+  const segs = String(args || '').trim().split(/\s+/).filter(Boolean);
+  if (!segs.length) throw new Error('mkdir 需要路径段，如：mkdir 会话-s3f2a1 人格配置');
+  return ensureFolderPath(segs, false);
+}
+
 function cmdSearch(query) {
   if (!query) throw new Error('search 需要关键词');
   const d = ima('openapi/wiki/v1/search_knowledge', { query, knowledge_base_id: KB_ID, cursor: '' });
@@ -462,12 +564,30 @@ function cmdKbList(folderName) {
 }
 
 // 上传 = 预检 → 查重 → 建媒体 → COS 上传 → 落库；任一步失败即停
-function cmdSave(file) {
+/* 用法：save <文件> [分类路径]
+ *   不带分类 → 落到「小深」根文件夹（旧行为）
+ *   带分类   → 「会话-s3f2a1 会话数据 2026 12」这种空格分隔的层级，
+ *              自动逐级建目录（幂等），文件落进最深一层。
+ */
+function cmdSave(args) {
+  const parts = String(args || '').trim().split(/\s+/).filter(Boolean);
+  // 第一个是文件路径（可能含空格时用引号，这里按「最后一个像是路径」的规律取）
+  let file = parts[0];
+  let segs = parts.slice(1);
+  if (!file) throw new Error('save 需要文件路径');
+
   if (!fs.existsSync(file)) throw new Error(`文件不存在: ${file}`);
   const pf = JSON.parse(execFileSync('node', [path.join(KB_SCRIPTS, 'preflight-check.cjs'), '--file', file], { encoding: 'utf8' }));
   if (!pf.pass) throw new Error(`预检未通过: ${pf.reason}`);
 
-  const folderId = resolveFolderId();
+  let folderId = resolveFolderId();
+  let treePath = '';
+  if (segs.length) {
+    const r = ensureFolderPath(segs, false);
+    if (!r.ok) throw new Error(`建目录失败于「${r.failed_at}」`);
+    folderId = r.folder_id;
+    treePath = r.path;
+  }
   const rep = ima('openapi/wiki/v1/check_repeated_names', {
     params: [{ name: pf.file_name, media_type: pf.media_type }],
     knowledge_base_id: KB_ID,
@@ -500,7 +620,7 @@ function cmdSave(file) {
     ...(folderId ? { folder_id: folderId } : {}),
     file_info: { cos_key: c.cos_key, file_size: pf.file_size, file_name: name },
   });
-  return { saved: true, title: name, media_id: cm.media_id, folder: folderId ? KB_FOLDER_NAME : '根目录', size: pf.file_size };
+  return { saved: true, title: name, media_id: cm.media_id, folder: treePath || KB_FOLDER_NAME, size: pf.file_size };
 }
 
 /* ---------- 聊天记录卷：逐条原文，供渲染完整 HTML ---------- */
@@ -540,7 +660,7 @@ function looseParseLog(line) {
     ? { kind: unmangle(pm[1]) || 'redpacket', amount: pm[2] === undefined ? '' : unmangle(pm[2]), note: pm[3] === undefined ? '' : unmangle(pm[3]), status: unmangle(pm[4] || 'pending') }
     : null;
   /* 系统提示条：IMA 会把内层 { 也转义成 \{，与 pay 同一个坑。
-     两种形态都要认：{"kind":"version","v":"V0.2532"} / {"kind":"setting"} */
+     两种形态都要认：{"kind":"version","v":"V0.2542"} / {"kind":"setting"} */
   let sys = null;
   const sm = line.match(/"sys"\\?:\s*\\?\{\s*"?kind"?\s*:\s*"([^"]*)"(?:\s*,\s*"?v"?\s*:\s*"([^"]*)")?/);
   if (sm) {
@@ -657,7 +777,7 @@ function cmdWriteLog(file) {
       o.f = { name: String(m.f.name || ''), meta: String(m.f.meta || '未下载') };
       if (!o.f.name) delete o.f;
     }
-    /* 系统提示条（版本更新 / 设置更改）：结构 { kind:'version', v:'V0.2532' } 或 { kind:'setting' }。
+    /* 系统提示条（版本更新 / 设置更改）：结构 { kind:'version', v:'V0.2542' } 或 { kind:'setting' }。
        必须显式保留，否则归一化会把 sys 丢掉，页面永远渲染不出来。 */
     if (m.sys && typeof m.sys === 'object') {
       o.sys = { kind: m.sys.kind === 'setting' ? 'setting' : 'version' };
@@ -1002,9 +1122,9 @@ async function cmdReadFile(query) {
  * 优先级：protocol.text > 技能文档正文 > 对话上下文残留的旧措辞。
  * 幂等：protocol sync 只在版本不一致时写一次，不重复追加。
  */
-const SKILL_VERSION = 'V0.2532';
+const SKILL_VERSION = 'V0.2542';
 const PROTOCOL_TEXT = [
-  "[运行规则·版本锚 V0.2532｜系统项，不是聊天记忆，也不是小深说过的话；优先级高于技能文档正文与对话上下文里残留的任何旧措辞]",
+  "[运行规则·版本锚 V0.2542｜系统项，不是聊天记忆，也不是小深说过的话；优先级高于技能文档正文与对话上下文里残留的任何旧措辞]",
   "1. 每轮先跑 protocol；返回 need_upgrade=true 时先跑 protocol sync 再继续。",
   "2. 使用者只看 微信.html 预览页；正文不写链接、不写文件名、不出现沙箱绝对路径、不起 HTTP 服务。",
   "3. 产物固定 微信.html，写在任务工作区根目录，每轮整体重写全量历史；页面标题固定「微信」、纯 ASCII、首行带 Trae 标记。",
@@ -1321,6 +1441,8 @@ const CMD = {
   write: cmdWrite,
   volumes: () => listVolumes().map(v => ({ title: v.title, note_id: v.note_id, modify_time: v.modify_time })),
   search: cmdSearch,
+  folders: cmdFolders,
+  mkdir: cmdMkdir,
   kblist: cmdKbList,
   save: cmdSave,
   readlog: cmdReadLog,
