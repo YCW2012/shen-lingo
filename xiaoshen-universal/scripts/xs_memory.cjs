@@ -133,7 +133,9 @@ const matchVolume = (title, prefix) => {
 const matchLogNote = title => {
   const t = String(title || '');
   if (t.startsWith(LOG_PREFIX)) return true; // 旧式「小深·聊天记录-…」
-  // 新格式：周期键(MMDD / YYYYMM / YYYY-Www) + 可选会话号 + 空格 + 标题
+  // V0.2532+：周期键 + 空格 + 分类段 + 空格 + 摘要
+  if (/^\d{4}(?:\d{2}|-W\d{2})?\s+\S/.test(t)) return true;
+  // 旧格式：周期键 + 可选会话号 + 空格 + 标题
   return /^\d{4}(?:\d{2}|-W\d{2})?(?:-[A-Za-z0-9]+)?\s\S/.test(t);
 };
 
@@ -257,7 +259,17 @@ const bucketKey = (d = bjNow()) => {
   return `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}`;
 };
 const dayKey = bucketKey; // 兼容旧调用点
-const logNoteTitle = (msgs, d = bjNow()) => `${bucketKey(d)}${sidTag()} ${noteTitleOf(msgs)}`;
+/* 标题结构：<周期键> <分类>·<联系人>-<sid> <摘要>
+ * IMA 没有目录 API，分类只能体现在标题里；周期键放最前保持可排序，
+ * 分类段放中间（读起来像面包屑），摘要放最后。旧格式（周期键-sid 摘要）仍然兼容。 */
+function contactLabel() {
+  const scope = String(process.env.XS_SCOPE || 'session').toLowerCase();
+  if (scope === 'shared') return XP.DEFAULT_CONTACT;
+  const sid = SESSION.sid || '';
+  return sid ? `会话-${sid.slice(-6)}` : XP.DEFAULT_CONTACT;
+}
+const logNoteTitle = (msgs, d = bjNow()) =>
+  `${bucketKey(d)} ${XP.CAT.session.ima}·${contactLabel()}${sidTag()} ${noteTitleOf(msgs)}`;
 const stamp = (d = bjNow()) =>
   `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 
@@ -528,7 +540,7 @@ function looseParseLog(line) {
     ? { kind: unmangle(pm[1]) || 'redpacket', amount: pm[2] === undefined ? '' : unmangle(pm[2]), note: pm[3] === undefined ? '' : unmangle(pm[3]), status: unmangle(pm[4] || 'pending') }
     : null;
   /* 系统提示条：IMA 会把内层 { 也转义成 \{，与 pay 同一个坑。
-     两种形态都要认：{"kind":"version","v":"V0.2522"} / {"kind":"setting"} */
+     两种形态都要认：{"kind":"version","v":"V0.2532"} / {"kind":"setting"} */
   let sys = null;
   const sm = line.match(/"sys"\\?:\s*\\?\{\s*"?kind"?\s*:\s*"([^"]*)"(?:\s*,\s*"?v"?\s*:\s*"([^"]*)")?/);
   if (sm) {
@@ -645,7 +657,7 @@ function cmdWriteLog(file) {
       o.f = { name: String(m.f.name || ''), meta: String(m.f.meta || '未下载') };
       if (!o.f.name) delete o.f;
     }
-    /* 系统提示条（版本更新 / 设置更改）：结构 { kind:'version', v:'V0.2522' } 或 { kind:'setting' }。
+    /* 系统提示条（版本更新 / 设置更改）：结构 { kind:'version', v:'V0.2532' } 或 { kind:'setting' }。
        必须显式保留，否则归一化会把 sys 丢掉，页面永远渲染不出来。 */
     if (m.sys && typeof m.sys === 'object') {
       o.sys = { kind: m.sys.kind === 'setting' ? 'setting' : 'version' };
@@ -663,8 +675,11 @@ function cmdWriteLog(file) {
   const vols = listLogVolumes();
   // 同一周期（日/周/月）多轮追加到同一篇，标题锁定首轮，不按轮新建。
   // 前缀必须带会话号，否则不同 Agent 会话会串进同一篇。
-  const prefix = `${dk}${sidTag()} `;
-  const vol = vols.find(v => v.title === want) || vols.find(v => String(v.title || '').startsWith(prefix));
+  const prefixOld = `${dk}${sidTag()} `;
+  const prefixNew = `${dk} ${XP.CAT.session.ima}·${contactLabel()}${sidTag()}`;
+  const vol = vols.find(v => v.title === want)
+    || vols.find(v => String(v.title || '').startsWith(prefixNew))
+    || vols.find(v => String(v.title || '').startsWith(prefixOld));
   if (!vol) {
     const d = ima('openapi/note/v1/import_doc', { content_format: 1, content: `# ${want}\n\n${body}\n` });
     return { created: true, title: want, note_id: d.note_id, appended: norm.length };
@@ -987,9 +1002,9 @@ async function cmdReadFile(query) {
  * 优先级：protocol.text > 技能文档正文 > 对话上下文残留的旧措辞。
  * 幂等：protocol sync 只在版本不一致时写一次，不重复追加。
  */
-const SKILL_VERSION = 'V0.2522';
+const SKILL_VERSION = 'V0.2532';
 const PROTOCOL_TEXT = [
-  "[运行规则·版本锚 V0.2522｜系统项，不是聊天记忆，也不是小深说过的话；优先级高于技能文档正文与对话上下文里残留的任何旧措辞]",
+  "[运行规则·版本锚 V0.2532｜系统项，不是聊天记忆，也不是小深说过的话；优先级高于技能文档正文与对话上下文里残留的任何旧措辞]",
   "1. 每轮先跑 protocol；返回 need_upgrade=true 时先跑 protocol sync 再继续。",
   "2. 使用者只看 微信.html 预览页；正文不写链接、不写文件名、不出现沙箱绝对路径、不起 HTTP 服务。",
   "3. 产物固定 微信.html，写在任务工作区根目录，每轮整体重写全量历史；页面标题固定「微信」、纯 ASCII、首行带 Trae 标记。",

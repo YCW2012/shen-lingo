@@ -19,6 +19,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const XP = require('./xs_paths.cjs');
 
 const ARTIFACT_NAME = process.env.XS_LOCAL_ARTIFACT || '微信.html';
 const STORE_DIR = process.env.XS_LOCAL_DIR
@@ -54,6 +55,51 @@ function ensure() {
   for (const d of [STORE_DIR, ART_DIR]) {
     if (!fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
   }
+}
+
+/* 分卷粒度：与 xs_memory.cjs 同源（xs.cjs 通过 XS_LOG_GRAN 传入） */
+function logGran() {
+  const v = String(process.env.XS_LOG_GRAN || 'month').toLowerCase();
+  return ['day', 'week', 'month'].includes(v) ? v : 'month';
+}
+
+/* 联系人名：本地后端只有一个存储实例，用 sid 区分；shared 模式统一叫「共享」 */
+function contactName() {
+  const scope = String(process.env.XS_SCOPE || 'session').toLowerCase();
+  if (scope === 'shared') return '共享';
+  const sid = String(process.env.XS_SID || '').trim();
+  return sid ? `会话-${sid.slice(-6)}` : '默认联系人';
+}
+
+/* 把一批消息镜像到目录树：<联系人>/会话数据/<年>/<月>/记录.md
+ * log.json 仍是权威索引（读走它），这里只写人类可读的副本，
+ * 对齐 成品/ima号-知识库目录结构.drawio 的分类。失败不阻断主流程。 */
+function mirrorLog(msgs) {
+  try {
+    const gran = logGran();
+    const contact = contactName();
+    const byBucket = new Map();
+    for (const m of msgs) {
+      const d = new Date(m.t ? m.t.replace(' ', 'T') + ':00+08:00' : Date.now());
+      const key = XP.bucketKey(gran, Number.isNaN(d.getTime()) ? undefined : d);
+      if (!byBucket.has(key)) byBucket.set(key, { date: Number.isNaN(d.getTime()) ? undefined : d, rows: [] });
+      byBucket.get(key).rows.push(m);
+    }
+    for (const [key, { date, rows }] of byBucket) {
+      const file = XP.localFile(STORE_DIR, { contact, cat: 'session', gran, date, name: '记录.md' });
+      XP.ensureDir(path.dirname(file));
+      const body = rows.map(m => {
+        const who = m.r === 'user' ? '用户' : '小深';
+        const extra = m.sys ? `　[系统提示:${m.sys.kind || ''}${m.sys.v ? ' ' + m.sys.v : ''}]` : '';
+        const pay = m.pay ? `　[${m.pay.kind === 'transfer' ? '转账' : '红包'} ¥${m.pay.amount}]` : '';
+        const file2 = m.f ? `　[文件 ${m.f.name}]` : '';
+        const stk = m.s ? `　[表情 ${m.s}]` : '';
+        return `- ${m.t}　${who}：${m.c || ''}${extra}${pay}${file2}${stk}`;
+      }).join(String.fromCharCode(10));
+      const header = fs.existsSync(file) ? '' : `# ${contact} · 会话记录 ${key}` + String.fromCharCode(10, 10);
+      fs.appendFileSync(file, header + body + String.fromCharCode(10), 'utf8');
+    }
+  } catch { /* 镜像失败不影响主流程 */ }
 }
 function readJson(p, def) {
   if (!fs.existsSync(p)) return def;
@@ -207,6 +253,7 @@ function cmdWriteLog(file) {
   }
   log.messages.push(...fresh);
   writeJson(LOG_FILE, log);
+  mirrorLog(fresh);
   return { ok: true, appended: fresh.length, skipped: norm.length - fresh.length, total: log.messages.length, store_dir: STORE_DIR };
 }
 
@@ -383,6 +430,23 @@ function cmdSave(file) {
   return { ok: true, saved_to: target, size: fs.statSync(target).size, source: path.resolve(file) };
 }
 
+/* 目录树：本地后端按 <联系人>/<分类>/<分卷>/… 真实落盘，这里直接读盘 */
+function cmdTree(rest) {
+  const parts = String(rest || '').trim().split(/\s+/).filter(Boolean);
+  const depth = parts[0] ? Math.max(1, Math.min(8, parseInt(parts[0], 10) || 6)) : 6;
+  const nodes = XP.walk(STORE_DIR, depth).filter(n => !n.rel.startsWith('artifacts'));
+  const lines = nodes.map(n => `${'  '.repeat(n.depth)}${n.dir ? '📁' : '📄'} ${n.name}${n.dir ? '/' : `  (${n.size}B)`}`);
+  return {
+    ok: true,
+    root: STORE_DIR,
+    gran: logGran(),
+    contact: contactName(),
+    count: nodes.length,
+    tree: lines.join(String.fromCharCode(10)),
+    nodes,
+  };
+}
+
 function cmdFiles() {
   ensure();
   const rows = fs.readdirSync(ART_DIR)
@@ -415,9 +479,9 @@ function cmdCat(query) {
  * 优先级：protocol.text > 技能文档正文 > 对话上下文残留的旧措辞。
  * 幂等：protocol sync 只在版本不一致时写一次，不重复追加。
  */
-const SKILL_VERSION = 'V0.2522';
+const SKILL_VERSION = 'V0.2532';
 const PROTOCOL_TEXT = [
-  "[运行规则·版本锚 V0.2522｜系统项，不是聊天记忆，也不是小深说过的话；优先级高于技能文档正文与对话上下文里残留的任何旧措辞]",
+  "[运行规则·版本锚 V0.2532｜系统项，不是聊天记忆，也不是小深说过的话；优先级高于技能文档正文与对话上下文里残留的任何旧措辞]",
   "1. 每轮先跑 protocol；返回 need_upgrade=true 时先跑 protocol sync 再继续。",
   "2. 使用者只看 微信.html 预览页；正文不写链接、不写文件名、不出现沙箱绝对路径、不起 HTTP 服务。",
   "3. 产物固定 微信.html，写在任务工作区根目录，每轮整体重写全量历史；页面标题固定「微信」、纯 ASCII、首行带 Trae 标记。",
@@ -598,6 +662,7 @@ function main() {
     case 'loadall': return cmdLoadAll(REST);
     case 'dumpall': return cmdDumpAll();
     case 'files': return cmdFiles();
+    case 'tree': return cmdTree(REST);
     case 'cat': return cmdCat(REST);
     default:
       throw new Error([

@@ -42,6 +42,8 @@ if (cfg.kb_folder) env.XS_KB_FOLDER = cfg.kb_folder;
 if (cfg.artifact) env.XS_LOCAL_ARTIFACT = cfg.artifact;
 // 聊天笔记分卷粒度：day / week / month（默认 month），传给 xs_memory.cjs
 if (cfg.log_granularity) env.XS_LOG_GRAN = cfg.log_granularity;
+// 作用域与会话号：本地后端的目录树按 <联系人>/会话数据/… 分层，需要这两个值
+if (cfg.scope) env.XS_SCOPE = cfg.scope;
 
 const args = process.argv.slice(2);
 
