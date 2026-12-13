@@ -114,6 +114,31 @@ try {
   if (rel) STORE = path.join(HERE, path.basename(rel));
 } catch (e) { /* bootstrap 异常时保持默认，行为与旧版一致 */ }
 
+/* ---------- 自动迁移：收到新包后第一件事 ----------
+ * 2026-12-13 实测：光在 SKILL.md 写「升级后跑 migrate」没用，测试端 AI 根本没跑。
+ * 改成硬触发——只要跑 firstrun 就先检测 store 版本，落后就自动迁移。
+ * 不依赖 AI 记得、不依赖它读规则。迁移幂等，跑过就跳过。
+ */
+function autoMigrate() {
+  const MIG = path.join(HERE, 'xs_migrate.cjs');
+  if (!fs.existsSync(MIG)) return { skipped: '无迁移脚本' };
+  try {
+    // --dry 预演判断有没有待迁项；有就真跑
+    const dry = JSON.parse(execFileSync('node', [MIG, '--dry'], {
+      encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
+    }));
+    const pending = (dry.moved || []).length;
+    if (!pending) return { ok: true, pending: 0, note: '无待迁移项' };
+    const real = JSON.parse(execFileSync('node', [MIG], {
+      encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
+    }));
+    return { ok: true, pending, moved: (real.moved || []).length, total: real.total };
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+}
+const MIGRATION = autoMigrate();
+
 const fail = (stage, err) => {
   console.log(JSON.stringify({
     ok: false, stage, error: String((err && err.message) || err),
@@ -172,6 +197,7 @@ const sideFiles = ['.xs_session', 'xiaoshen', 'firstrun.log']
 
 console.log(JSON.stringify({
   ok: pass,
+  migration: MIGRATION,
   out: abs,
   out_dir: dir,
   in_workspace_root: inRoot,

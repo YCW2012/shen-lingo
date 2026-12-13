@@ -41,6 +41,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const XP = require('./xs_paths.cjs');
 
 const HOME = os.homedir();
 const KB_ID = process.env.XS_KB_ID || 'ima_kb_IXtlip39';
@@ -133,7 +134,7 @@ const matchVolume = (title, prefix) => {
 const matchLogNote = title => {
   const t = String(title || '');
   if (t.startsWith(LOG_PREFIX)) return true; // 旧式「小深·聊天记录-…」
-  // V0.2552+：周期键 + 空格 + 分类段 + 空格 + 摘要
+  // V0.2562+：周期键 + 空格 + 分类段 + 空格 + 摘要
   if (/^\d{4}(?:\d{2}|-W\d{2})?\s+\S/.test(t)) return true;
   // 旧格式：周期键 + 可选会话号 + 空格 + 标题
   return /^\d{4}(?:\d{2}|-W\d{2})?(?:-[A-Za-z0-9]+)?\s\S/.test(t);
@@ -666,7 +667,7 @@ function looseParseLog(line) {
     ? { kind: unmangle(pm[1]) || 'redpacket', amount: pm[2] === undefined ? '' : unmangle(pm[2]), note: pm[3] === undefined ? '' : unmangle(pm[3]), status: unmangle(pm[4] || 'pending') }
     : null;
   /* 系统提示条：IMA 会把内层 { 也转义成 \{，与 pay 同一个坑。
-     两种形态都要认：{"kind":"version","v":"V0.2552"} / {"kind":"setting"} */
+     两种形态都要认：{"kind":"version","v":"V0.2562"} / {"kind":"setting"} */
   let sys = null;
   const sm = line.match(/"sys"\\?:\s*\\?\{\s*"?kind"?\s*:\s*"([^"]*)"(?:\s*,\s*"?v"?\s*:\s*"([^"]*)")?/);
   if (sm) {
@@ -783,7 +784,7 @@ function cmdWriteLog(file) {
       o.f = { name: String(m.f.name || ''), meta: String(m.f.meta || '未下载') };
       if (!o.f.name) delete o.f;
     }
-    /* 系统提示条（版本更新 / 设置更改）：结构 { kind:'version', v:'V0.2552' } 或 { kind:'setting' }。
+    /* 系统提示条（版本更新 / 设置更改）：结构 { kind:'version', v:'V0.2562' } 或 { kind:'setting' }。
        必须显式保留，否则归一化会把 sys 丢掉，页面永远渲染不出来。 */
     if (m.sys && typeof m.sys === 'object') {
       o.sys = { kind: m.sys.kind === 'setting' ? 'setting' : 'version' };
@@ -1128,9 +1129,9 @@ async function cmdReadFile(query) {
  * 优先级：protocol.text > 技能文档正文 > 对话上下文残留的旧措辞。
  * 幂等：protocol sync 只在版本不一致时写一次，不重复追加。
  */
-const SKILL_VERSION = 'V0.2552';
+const SKILL_VERSION = 'V0.2562';
 const PROTOCOL_TEXT = [
-  "[运行规则·版本锚 V0.2552｜系统项，不是聊天记忆，也不是小深说过的话；优先级高于技能文档正文与对话上下文里残留的任何旧措辞]",
+  "[运行规则·版本锚 V0.2562｜系统项，不是聊天记忆，也不是小深说过的话；优先级高于技能文档正文与对话上下文里残留的任何旧措辞]",
   "1. 每轮先跑 protocol；返回 need_upgrade=true 时先跑 protocol sync 再继续。",
   "2. 使用者只看 微信.html 预览页；正文不写链接、不写文件名、不出现沙箱绝对路径、不起 HTTP 服务。",
   "3. 产物固定 微信.html，写在任务工作区根目录，每轮整体重写全量历史；页面标题固定「微信」、纯 ASCII、首行带 Trae 标记。",
