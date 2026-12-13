@@ -122,19 +122,33 @@ try {
 function autoMigrate() {
   const MIG = path.join(HERE, 'xs_migrate.cjs');
   if (!fs.existsSync(MIG)) return { skipped: '无迁移脚本' };
+  // 跟随当前 backend：ima 后端必须带 --ima，否则只迁本地、IMA 新架构永远建不起来
+  let extra = [];
   try {
-    // --dry 预演判断有没有待迁项；有就真跑
-    const dry = JSON.parse(execFileSync('node', [MIG, '--dry'], {
+    const plan = runJson(BOOTSTRAP, ['detect']);
+    if (plan && plan.plan && plan.plan.backend === 'ima') extra = ['--ima'];
+  } catch { /* 探测失败按 local 处理 */ }
+  try {
+    // IMA 后端：先无条件确保新架构根目录存在（知识库 A / shen-lingo / 联系人），
+    // 这一步不看迁移记录——哪怕记录说迁过了，目录被删了也要补建。
+    let archReady = null;
+    if (extra.length) {
+      try {
+        archReady = JSON.parse(execFileSync('node', [path.join(HERE, 'xs_memory.cjs'), 'mkdir',
+          '知识库 A/shen-lingo/联系人/联系人 A'], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 }));
+      } catch (e) { archReady = { ok: false, error: String(e.message || e) }; }
+    }
+    const dry = JSON.parse(execFileSync('node', [MIG, ...extra, '--dry'], {
       encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
     }));
     const pending = (dry.moved || []).length;
-    if (!pending) return { ok: true, pending: 0, note: '无待迁移项' };
-    const real = JSON.parse(execFileSync('node', [MIG], {
+    if (!pending) return { ok: true, backend: extra.length ? 'ima' : 'local', pending: 0, arch_ready: archReady, note: '无待迁移项' };
+    const real = JSON.parse(execFileSync('node', [MIG, ...extra], {
       encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
     }));
-    return { ok: true, pending, moved: (real.moved || []).length, total: real.total };
+    return { ok: true, backend: extra.length ? 'ima' : 'local', pending, arch_ready: archReady, moved: (real.moved || []).length, total: real.total };
   } catch (e) {
-    return { ok: false, error: String(e.message || e) };
+    return { ok: false, backend: extra.length ? 'ima' : 'local', error: String(e.message || e) };
   }
 }
 const MIGRATION = autoMigrate();
