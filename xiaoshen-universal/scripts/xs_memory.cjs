@@ -134,7 +134,7 @@ const matchVolume = (title, prefix) => {
 const matchLogNote = title => {
   const t = String(title || '');
   if (t.startsWith(LOG_PREFIX)) return true; // 旧式「小深·聊天记录-…」
-  // V0.2612+：周期键 + 空格 + 分类段 + 空格 + 摘要
+  // V0.2622+：周期键 + 空格 + 分类段 + 空格 + 摘要
   if (/^\d{4}(?:\d{2}|-W\d{2})?\s+\S/.test(t)) return true;
   // 旧格式：周期键 + 可选会话号 + 空格 + 标题
   return /^\d{4}(?:\d{2}|-W\d{2})?(?:-[A-Za-z0-9]+)?\s\S/.test(t);
@@ -672,7 +672,7 @@ function looseParseLog(line) {
     ? { kind: unmangle(pm[1]) || 'redpacket', amount: pm[2] === undefined ? '' : unmangle(pm[2]), note: pm[3] === undefined ? '' : unmangle(pm[3]), status: unmangle(pm[4] || 'pending') }
     : null;
   /* 系统提示条：IMA 会把内层 { 也转义成 \{，与 pay 同一个坑。
-     两种形态都要认：{"kind":"version","v":"V0.2612"} / {"kind":"setting"} */
+     两种形态都要认：{"kind":"version","v":"V0.2622"} / {"kind":"setting"} */
   let sys = null;
   const sm = line.match(/"sys"\\?:\s*\\?\{\s*"?kind"?\s*:\s*"([^"]*)"(?:\s*,\s*"?v"?\s*:\s*"([^"]*)")?/);
   if (sm) {
@@ -717,7 +717,10 @@ function parseLog(content) {
  * 所以不足时自动往前回溯旧卷，最多 MAX_LOG_VOLUMES 卷（防拖慢）。
  * 跨卷拼接按 (t,r,c) 去重——只剔除「更旧的卷里已出现过」的重复，同一卷内一律保留，
  * 避免把同一分钟内重复说过的同一句话误删。拼接顺序为旧→新，天然按时间递增。 */
-const MAX_LOG_VOLUMES = 12;
+/* 上限从 12 提到 30：卷数按「月 × 会话」增长，会话一多 12 卷很快撞顶，
+ * 撞顶后更老的卷读不到（测试端 13 卷就丢了 1 卷）。
+ * 30 卷约等于 2.5 年的单会话历史；真撞顶时回执会明确列出被跳过的卷数。 */
+const MAX_LOG_VOLUMES = 30;
 
 function readLogAcross({ days = 0, count = 200 }) {
   const vols = listLogVolumes(); // 新 → 旧
@@ -743,6 +746,8 @@ function readLogAcross({ days = 0, count = 200 }) {
         const t = parseStamp(m.t);
         return t != null && (min == null || t < min) ? t : min;
       }, null);
+      // 已越过 cutoff 且量够了就停：避免为了一天历史把 30 卷全拉一遍
+      if (oldest != null && oldest <= cutoff && merged.length >= count) break;
       if (oldest != null && oldest <= cutoff) break;
     } else if (merged.length >= count) break;
   }
@@ -758,6 +763,10 @@ function readLogAcross({ days = 0, count = 200 }) {
     volumes_available: vols.length,
     requests,
     hit_volume_cap: scanned.length === MAX_LOG_VOLUMES,
+    volumes_skipped: Math.max(0, vols.length - scanned.length),
+    cap_hint: vols.length > scanned.length
+      ? `卷数超过上限 ${MAX_LOG_VOLUMES}，最早的 ${vols.length - scanned.length} 卷本次未读取；正常聊天不受影响，需要更久远的历史请分次查`
+      : undefined,
     total: merged.length,
     returned: picked.length,
     messages: picked,
@@ -789,7 +798,7 @@ function cmdWriteLog(file) {
       o.f = { name: String(m.f.name || ''), meta: String(m.f.meta || '未下载') };
       if (!o.f.name) delete o.f;
     }
-    /* 系统提示条（版本更新 / 设置更改）：结构 { kind:'version', v:'V0.2612' } 或 { kind:'setting' }。
+    /* 系统提示条（版本更新 / 设置更改）：结构 { kind:'version', v:'V0.2622' } 或 { kind:'setting' }。
        必须显式保留，否则归一化会把 sys 丢掉，页面永远渲染不出来。 */
     if (m.sys && typeof m.sys === 'object') {
       o.sys = { kind: m.sys.kind === 'setting' ? 'setting' : 'version' };
@@ -1134,9 +1143,9 @@ async function cmdReadFile(query) {
  * 优先级：protocol.text > 技能文档正文 > 对话上下文残留的旧措辞。
  * 幂等：protocol sync 只在版本不一致时写一次，不重复追加。
  */
-const SKILL_VERSION = 'V0.2612';
+const SKILL_VERSION = 'V0.2622';
 const PROTOCOL_TEXT = [
-  "[运行规则·版本锚 V0.2612｜系统项，不是聊天记忆，也不是小深说过的话；优先级高于技能文档正文与对话上下文里残留的任何旧措辞]",
+  "[运行规则·版本锚 V0.2622｜系统项，不是聊天记忆，也不是小深说过的话；优先级高于技能文档正文与对话上下文里残留的任何旧措辞]",
   "1. 每轮先跑 protocol；返回 need_upgrade=true 时先跑 protocol sync 再继续。",
   "2. 使用者只看 微信.html 预览页；正文不写链接、不写文件名、不出现沙箱绝对路径、不起 HTTP 服务。",
   "3. 产物固定 微信.html，写在任务工作区根目录，每轮整体重写全量历史；页面标题固定「微信」、纯 ASCII、首行带 Trae 标记。",
