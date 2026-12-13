@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* 小深 · 架构迁移：旧架构 → 新架构（ima号-知识库目录结构.drawio）
  *
- * 触发时机：用户升级到 V0.2572+ 且检测到 store_version 落后时。
+ * 触发时机：用户升级到 V0.2582+ 且检测到 store_version 落后时。
  * 原则：
  *   1. 新架构**完全覆盖**旧架构——Agent 一律按新路径读写，旧路径不再作为权威。
  *   2. 旧 ID / 旧数据**搬到新架构对应位置**，不丢：
@@ -26,7 +26,19 @@ const IS_LOCAL = process.argv[2] === '--local';
 function readJson(p, def) {
   try { return JSON.parse(fs.readFileSync(p, 'utf8').replace(/^\uFEFF/, '')); } catch { return def; }
 }
-function loadMap() { return readJson(MAP_FILE, { version: 1, migrated_at: null, items: [] }); }
+/* 迁移记录按后端分区：local 与 ima 各记各的，互不干扰。
+ * 旧格式（顶层 items 数组）自动归到 local 区，保持向后兼容。 */
+function loadMap() {
+  const raw = readJson(MAP_FILE, { version: 2, migrated_at: null, local: [], ima: [] });
+  if (Array.isArray(raw.items)) {
+    // 迁移旧格式
+    const legacy = raw.items;
+    const imaItems = legacy.filter(x => String(x.from).startsWith('ima:'));
+    const localItems = legacy.filter(x => !String(x.from).startsWith('ima:'));
+    return { version: 2, migrated_at: raw.migrated_at || null, local: localItems, ima: imaItems };
+  }
+  return { version: 2, migrated_at: raw.migrated_at || null, local: raw.local || [], ima: raw.ima || [] };
+}
 function saveMap(m) {
   fs.mkdirSync(path.dirname(MAP_FILE), { recursive: true });
   fs.writeFileSync(MAP_FILE, JSON.stringify(m, null, 2), 'utf8');
@@ -36,7 +48,7 @@ function keyOf(x) { return x.from; }
 /* ---------- 本地迁移 ---------- */
 function migrateLocal(dry) {
   const map = loadMap();
-  const done = new Set(map.items.map(keyOf));
+  const done = new Set(map.local.map(keyOf));
   const moved = [];
   const skipped = [];
 
@@ -55,7 +67,7 @@ function migrateLocal(dry) {
       const raw = fs.readFileSync(src, 'utf8');
       const header = `# ${it.kind} · 旧架构迁移\n\n迁移时间：${new Date().toISOString()}\n来源：${it.from}\n\n`;
       fs.writeFileSync(it.to, header + raw, 'utf8');
-      map.items.push({ from: it.from, to: path.relative(STORE, it.to), kind: it.kind, at: new Date().toISOString() });
+      map.local.push({ from: it.from, to: path.relative(STORE, it.to), kind: it.kind, at: new Date().toISOString() });
     }
     moved.push(it.from + ' → ' + path.relative(STORE, it.to));
   }
@@ -72,14 +84,14 @@ function migrateLocal(dry) {
       if (!dry) {
         XP.ensureDir(path.dirname(to));
         fs.copyFileSync(src, to);
-        map.items.push({ from: k, to: path.relative(STORE, to), kind: '成品文件', at: new Date().toISOString() });
+        map.local.push({ from: k, to: path.relative(STORE, to), kind: '成品文件', at: new Date().toISOString() });
       }
       moved.push(k + ' → ' + path.relative(STORE, to));
     }
   }
 
   if (!dry) { map.migrated_at = new Date().toISOString(); saveMap(map); }
-  return { backend: 'local', dry: !!dry, moved, skipped, total: map.items.length };
+  return { backend: 'local', dry: !!dry, moved, skipped, total: map.local.length };
 }
 
 /* ---------- IMA 迁移 ---------- */
@@ -91,7 +103,7 @@ function ima(apiPath, body) {
 
 function migrateIma(dry) {
   const map = loadMap();
-  const done = new Set(map.items.map(keyOf));
+  const done = new Set(map.ima.map(keyOf));
   const moved = [], skipped = [];
 
   // 列旧笔记（平铺）
@@ -147,13 +159,13 @@ function migrateIma(dry) {
         if (!id) break;
         parent = id;
       }
-      map.items.push({ from: k, to: segs.join(' / '), note_id: n.note_id, title: t, cat, at: new Date().toISOString() });
+      map.ima.push({ from: k, to: segs.join(' / '), note_id: n.note_id, title: t, cat, at: new Date().toISOString() });
     }
     moved.push(`${t} → ${segs.join(' / ')}`);
   }
 
   if (!dry) { map.migrated_at = new Date().toISOString(); saveMap(map); }
-  return { backend: 'ima', dry: !!dry, moved, skipped, total: map.items.length };
+  return { backend: 'ima', dry: !!dry, moved, skipped, total: map.ima.length };
 }
 
 function main() {
