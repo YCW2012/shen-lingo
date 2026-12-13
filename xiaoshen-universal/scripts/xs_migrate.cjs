@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* 小深 · 架构迁移：旧架构 → 新架构（ima号-知识库目录结构.drawio）
  *
- * 触发时机：用户升级到 V0.2582+ 且检测到 store_version 落后时。
+ * 触发时机：用户升级到 V0.2592+ 且检测到 store_version 落后时。
  * 原则：
  *   1. 新架构**完全覆盖**旧架构——Agent 一律按新路径读写，旧路径不再作为权威。
  *   2. 旧 ID / 旧数据**搬到新架构对应位置**，不丢：
@@ -31,11 +31,18 @@ function readJson(p, def) {
 function loadMap() {
   const raw = readJson(MAP_FILE, { version: 2, migrated_at: null, local: [], ima: [] });
   if (Array.isArray(raw.items)) {
-    // 迁移旧格式
+    // 旧格式（顶层 items）→ 立刻按 ima:/非 ima: 前缀拆成两个分区并落盘，
+    // 不能只在内存里转：dry-run 不调 saveMap，文件会一直停在旧格式。
     const legacy = raw.items;
     const imaItems = legacy.filter(x => String(x.from).startsWith('ima:'));
     const localItems = legacy.filter(x => !String(x.from).startsWith('ima:'));
-    return { version: 2, migrated_at: raw.migrated_at || null, local: localItems, ima: imaItems };
+    const upgraded = {
+      version: 2, migrated_at: raw.migrated_at || null,
+      upgraded_from: 'v1(items)', upgraded_at: new Date().toISOString(),
+      local: localItems, ima: imaItems,
+    };
+    try { saveMap(upgraded); } catch { /* 只读目录忽略，内存里仍按新结构用 */ }
+    return upgraded;
   }
   return { version: 2, migrated_at: raw.migrated_at || null, local: raw.local || [], ima: raw.ima || [] };
 }
