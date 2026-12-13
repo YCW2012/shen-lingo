@@ -1,5 +1,11 @@
 # 变更记录 · 小深通用技能包（xiaoshen-universal）
 
+## V0.2612（2026-12-13）
+
+- **firstrun 自动对齐版本锚**：收到包后自动 `protocol` 检查，落后就 `protocol sync` 写入 `XSVER|VERSION`，解决「store 未标记 → need_upgrade 永远 true」的问题。幂等：已一致则不写。
+- 输出 JSON 增加 `protocol` 字段（`ok` / `synced` / `from` / `to`）。
+- 版本 V0.2602 → **V0.2612**（修 bug +0.0010）。
+
 ## V0.2602（2026-12-13）
 
 - **修 migrate 不跟 backend 走**：`xs.cjs migrate` 之前默认迁本地，IMA 后端下也迁 local，导致两边数据不一致。现在优先级：显式 `--ima`/`--local` > `bootstrap detect` 的 backend > 兜底 local。

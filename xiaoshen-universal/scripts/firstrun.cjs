@@ -153,6 +153,23 @@ function autoMigrate() {
 }
 const MIGRATION = autoMigrate();
 
+/* ---------- 版本锚自动对齐 ----------
+ * store 里存着上次写入的 SKILL_VERSION（`XSVER|...` 行）。新包换上后如果不写新锚，
+ * 每轮 read 都会回 need_upgrade:true，旧对话会反复提示「store 版本落后」。
+ * 这里收到包就自动 sync 一次，把锚写成本包版本。幂等：已一致则不写。
+ */
+function protocolSync() {
+  try {
+    const st = runJson(STORE, ['protocol']);
+    if (!st.need_upgrade) return { ok: true, synced: false, store_version: st.store_version, note: '版本已对齐' };
+    const synced = runJson(STORE, ['protocol', 'sync']);
+    return { ok: true, synced: true, from: st.store_version, to: synced.skill_version };
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+}
+const PROTOCOL_SYNC = protocolSync();
+
 const fail = (stage, err) => {
   console.log(JSON.stringify({
     ok: false, stage, error: String((err && err.message) || err),
@@ -212,6 +229,7 @@ const sideFiles = ['.xs_session', 'xiaoshen', 'firstrun.log']
 console.log(JSON.stringify({
   ok: pass,
   migration: MIGRATION,
+  protocol: PROTOCOL_SYNC,
   out: abs,
   out_dir: dir,
   in_workspace_root: inRoot,
