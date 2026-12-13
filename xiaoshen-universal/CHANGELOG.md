@@ -1,5 +1,11 @@
 # 变更记录 · 小深通用技能包（xiaoshen-universal）
 
+## V0.2602（2026-12-13）
+
+- **修 migrate 不跟 backend 走**：`xs.cjs migrate` 之前默认迁本地，IMA 后端下也迁 local，导致两边数据不一致。现在优先级：显式 `--ima`/`--local` > `bootstrap detect` 的 backend > 兜底 local。
+- local 后端调 migrate 时显式带 `--local`，语义明确。
+- 版本 V0.2592 → **V0.2602**（修 bug +0.0010）。
+
 ## V0.2592（2026-12-13）
 
 - **修旧格式迁移记录不升级**：`loadMap()` 检测到 v1 的 `items` 数组时，按 `ima:` 前缀拆成 `{local:[], ima:[]}` 并**立即落盘**（之前只转内存，dry-run 不写，文件永远停在旧格式）。

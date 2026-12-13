@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* 小深 · 架构迁移：旧架构 → 新架构（ima号-知识库目录结构.drawio）
  *
- * 触发时机：用户升级到 V0.2592+ 且检测到 store_version 落后时。
+ * 触发时机：用户升级到 V0.2602+ 且检测到 store_version 落后时。
  * 原则：
  *   1. 新架构**完全覆盖**旧架构——Agent 一律按新路径读写，旧路径不再作为权威。
  *   2. 旧 ID / 旧数据**搬到新架构对应位置**，不丢：
@@ -177,8 +177,20 @@ function migrateIma(dry) {
 
 function main() {
   const dry = process.argv.includes('--dry');
-  // 默认迁移本地；IMA 迁移需显式 --ima（要网络）
-  const result = process.argv.includes('--ima') ? migrateIma(dry) : migrateLocal(dry);
+  // 后端选择优先级：显式 --ima / --local > 跟随 bootstrap detect 的 backend > 兜底 local
+  let useIma;
+  if (process.argv.includes('--ima')) useIma = true;
+  else if (process.argv.includes('--local')) useIma = false;
+  else {
+    useIma = false;
+    try {
+      const plan = JSON.parse(execFileSync('node', [path.join(__dirname, 'bootstrap.cjs'), 'detect'], {
+        encoding: 'utf8', timeout: 30000,
+      }));
+      useIma = plan && plan.plan && plan.plan.backend === 'ima';
+    } catch { /* 探测失败按 local */ }
+  }
+  const result = useIma ? migrateIma(dry) : migrateLocal(dry);
   console.log(JSON.stringify(result, null, 2));
 }
 

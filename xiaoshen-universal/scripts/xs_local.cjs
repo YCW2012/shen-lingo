@@ -486,9 +486,9 @@ function cmdCat(query) {
  * 优先级：protocol.text > 技能文档正文 > 对话上下文残留的旧措辞。
  * 幂等：protocol sync 只在版本不一致时写一次，不重复追加。
  */
-const SKILL_VERSION = 'V0.2592';
+const SKILL_VERSION = 'V0.2602';
 const PROTOCOL_TEXT = [
-  "[运行规则·版本锚 V0.2592｜系统项，不是聊天记忆，也不是小深说过的话；优先级高于技能文档正文与对话上下文里残留的任何旧措辞]",
+  "[运行规则·版本锚 V0.2602｜系统项，不是聊天记忆，也不是小深说过的话；优先级高于技能文档正文与对话上下文里残留的任何旧措辞]",
   "1. 每轮先跑 protocol；返回 need_upgrade=true 时先跑 protocol sync 再继续。",
   "2. 使用者只看 微信.html 预览页；正文不写链接、不写文件名、不出现沙箱绝对路径、不起 HTTP 服务。",
   "3. 产物固定 微信.html，写在任务工作区根目录，每轮整体重写全量历史；页面标题固定「微信」、纯 ASCII、首行带 Trae 标记。",
@@ -669,7 +669,7 @@ function main() {
     case 'loadall': return cmdLoadAll(REST);
     case 'dumpall': return cmdDumpAll();
     case 'files': return cmdFiles();
-    case 'migrate': return cmdMigrate(REST);
+    case 'migrate': return cmdMigrate(REST ? REST + ' --local' : '--local');
     case 'tree': return cmdTree(REST);
     case 'folders': return cmdTree(REST);  // 统一命令面：与 IMA 后端同形
     case 'cat': return cmdCat(REST);
